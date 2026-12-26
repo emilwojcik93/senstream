@@ -1,0 +1,157 @@
+/* ui_test.c - the screens without a screen: time is made up, touches go in as in the car, and what can be pressed is looked up in
+ * browse.c. OpenGL is a stand-in that takes everything. Run by ui_test.py, against a Jellyfin made for testing.
+ *   ui_test story            what a user does, step by step
+ *   ui_test monkey <seed>    touches anywhere, for memory errors */
+#include "../core/browse.c"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void host_folders(const char *project, const char *data);
+static int fails, texts;
+static char seen_text[60000];
+static void check(const char *what, int ok) { printf("%s %s\n", ok ? "ok   " : "FAIL ", what); fails += !ok; }
+
+/* ---- the stand-in for OpenGL ---- */
+static int gl_any(void) { return 0; }
+static int gl_one(void) { return 1; }
+static void gl_status(unsigned a, unsigned b, int *v) { (void)a; (void)b; *v = 1; }
+static void gl_get(unsigned a, int *v) { (void)a; *v = 0; }
+static void *find(const char *n)
+{
+  if (!strcmp(n, "glGetShaderiv") || !strcmp(n, "glGetProgramiv") || !strcmp(n, "glGetVertexAttribiv")) return (void *)gl_status;
+  if (!strcmp(n, "glGetIntegerv")) return (void *)gl_get;
+  if (!strcmp(n, "glCreateShader") || !strcmp(n, "glCreateProgram")) return (void *)gl_one;
+  return (void *)gl_any;
+}
+
+static u32 t0;
+static ui_player fake;
+static int started, frames, staying;                   /* staying: the monkey may not log out */
+static void frame(void) { u32 r = os_ticks(); if ((int)(r - t0) > 0) t0 = r; ui_playing(&fake); if (ui_moving()) { draw_all(0, 0, 0, 0, 0, t0); frames++; } }
+static void run_ms(int ms) { for (int i = 0; i < ms; i += 16) { t0 += 16; frame(); } }
+static void begin(void) { memset(&fake, 0, sizeof fake); fake.now = ui_queue[ui_at]; fake.show = SHOW_PAUSE; fake.at = ui_from; fake.length = fake.now.length; fake.sound_only = fake.now.playable == 2; fake.next = ui_at + 1 < ui_count; started++; }
+static int does(int what)
+{
+  if (what == UI_START) begin();
+  if (what == UI_STOP) fake.show = SHOW_NOTHING;
+  if (what == UI_FULL) ui_place(10, 56, 748, 856, 0);
+  if (what == UI_TOGGLE) fake.show = fake.show == SHOW_PAUSE ? SHOW_PLAY : SHOW_PAUSE;
+  if (what == UI_SEEK) fake.at = ui_from;
+  if (what == UI_NEXT && ui_at + 1 < ui_count) { ui_at++; ui_from = 0; begin(); }
+  if (what == UI_CLIP) { memset(&fake, 0, sizeof fake); fake.show = SHOW_PAUSE; }
+  return what;
+}
+static spot *find_spot(int id, int a, int b) { for (int i = 0; i < spot_count; i++) if (spots[i].id == id && (a < 0 || spots[i].a == a) && (b < 0 || spots[i].b == b)) return &spots[i]; return 0; }
+static int tap_at(float x, float y) { int r = does(ui_touch(0, (int)x, (int)y, t0)); run_ms(60); if (staying && pressed.id == H_LOGOUT) pressed.id = H_NONE; r = does(ui_touch(1, (int)x, (int)y, t0)); run_ms(40); return r; }
+static int tap(int id, int a, int b)
+{
+  spot *s = find_spot(id, a, b);
+  if (!s) { printf("      cannot be pressed: %d %d %d\n", id, a, b); fails++; return -1; }
+  return tap_at(s->x + s->w / 2, s->y + s->h / 2);
+}
+static void swipe(float x0, float y0, float x1, float y1) { does(ui_touch(0, (int)x0, (int)y0, t0)); for (int i = 1; i <= 8; i++) { run_ms(16); does(ui_touch(2, (int)(x0 + (x1 - x0) * i / 8), (int)(y0 + (y1 - y0) * i / 8), t0)); } does(ui_touch(1, (int)x1, (int)y1, t0)); }
+static int until(int (*f)(void), int ms) { for (int i = 0; i < ms / 10; i++) { frame(); if (f()) return 1; os_sleep(10); } return f(); }
+static int is_in(void) { return login_state == LOGIN_IN; }
+static int has_code(void) { return login_state == LOGIN_CODE; }
+static int filled(void) { return depth && !stack[depth - 1]->busy && !home_next; }
+static page *top(void) { return stack[depth - 1]; }
+static void word(const char *s) { for (; *s; s++) { int upper = *s >= 'A' && *s <= 'Z', sign = !strchr("abcdefghijklmnopqrstuvwxyz1234567890.-/", *s | (upper ? 32 : 0)); if (upper) tap(H_KEY, K_SHIFT, -1); if (sign) tap(H_KEY, K_SIGNS, -1); if (*s == '-' || *s == '.' || *s == '/' || !sign || 1) tap(H_KEY, *s, -1); if (sign) tap(H_KEY, K_SIGNS, -1); } }
+
+static void story(const char *server_, const char *name, const char *pass)
+{
+  int cap;
+  ui_place(8, 499, 748, 397, 1); run_ms(50);
+  check("in the small place there is only the way to the full screen", find_spot(H_FULL, -1, -1) && spot_count == 1);
+  check("full screen is asked for", tap(H_FULL, -1, -1) == UI_FULL); run_ms(50);
+  check("then it asks for the server", find_spot(H_CONNECT, -1, -1) != 0);
+  while (field_text(&cap)[0]) tap(H_KEY, K_DELETE, -1);
+  word(server_); check("the address as it was typed", str_eq(address, server_)); if (!str_eq(address, server_)) printf("      %s\n", address);
+  tap(H_CHECK, -1, -1); check("the certificate's check can be turned off", !g_set.check); tap(H_CHECK, -1, -1);
+  tap(H_CONNECT, -1, -1); check("a code is shown", until(has_code, 8000)); run_ms(50);
+  tap(H_USE_PASSWORD, -1, -1); run_ms(50); check("the password can be typed instead", find_spot(H_LOGIN, -1, -1) != 0);
+  word(name); tap(H_FIELD, 2, -1); word("wrong"); tap(H_LOGIN, -1, -1); os_sleep(700); run_ms(100); check("a wrong password does not get in", login_state == LOGIN_FAILED && !password[0]);
+  word(pass); tap(H_LOGIN, -1, -1); check("the right one does", until(is_in, 8000)); frame(); check("the home page comes", until(filled, 8000)); run_ms(300);
+  page *home = top();
+  int films = -1;
+  for (int i = 0; i < home->rows; i++) if (str_eq(home->r[i].title, "Movies")) films = i;
+  check("it has a row of films", films >= 0 && home->r[films].count >= 4);
+  /* moving about */
+  float row_y = 0; for (int i = 0; i < band_count; i++) if (bands[i].r == &home->r[films]) row_y = (bands[i].y0 + bands[i].y1) / 2;
+  swipe(600, row_y, 300, row_y); float at = home->r[films].x; run_ms(1500); check("a row goes sideways and on by itself", at > 200 && home->r[films].x > at && home->y == 0);
+  for (int i = 0; i < 6; i++) swipe(650, row_y, 100, row_y); run_ms(2500); float w = (float)home->r[films].count * 176 - 16 - 700; check("and stops at its end", home->r[films].x > w - 2 && home->r[films].x < w + 2);
+  for (int i = 0; i < 6; i++) swipe(100, row_y, 700, row_y); run_ms(2500); check("and at its beginning", home->r[films].x == 0);
+  int before = depth, s0 = started; swipe(400, 800, 400, 500); check("a swipe presses nothing", depth == before && started == s0); run_ms(2000); check("the page went down", home->y > 250);
+  swipe(400, 400, 400, 900); swipe(400, 400, 400, 900); run_ms(2500); check("and up again", home->y == 0);
+  swipe(400, 800, 400, 400); run_ms(32); tap_at(300, 700); check("a touch stops what flies, and presses nothing", depth == before && started == s0); at = home->y; run_ms(300); check("and it stands", home->y == at);
+  swipe(400, 400, 400, 900); swipe(400, 400, 400, 900); run_ms(2500);
+  for (int n = 0; n < 10; n++) { tap(H_ALL, films, 0); if (depth != 2) { check("See all opens, every time", 0); break; } until(filled, 5000); run_ms(250); tap(H_BACK, -1, -1); if (depth != 1) { check("back, every time", 0); break; } run_ms(250); if (n == 9) check("See all and back, ten times", 1); }
+  swipe(400, 400, 400, 900); run_ms(16); int d0 = depth; run_ms(1500); tap(H_ALL, films, 0); check("also after a swipe against the end", depth == d0 + 1); until(filled, 5000); run_ms(250);
+  check("all films", top()->r[0].count == 8); tap(H_CARD, 0, 0); check("a film's page", depth == 3 && top()->fill == FILL_MOVIE); until(filled, 5000); run_ms(250);
+  /* a film */
+  tap(find_spot(H_PLAY_START, -1, -1) ? H_PLAY_START : H_PLAY, -1, -1); check("play begins the film from the start", started == s0 + 1 && ui_count == 1 && ui_from == 0 && player_open);
+  run_ms(4200); check("the controls go by themselves", !ui_moving()); s0 = fake.show; tap_at(384, 484); check("the first touch only brings them back", fake.show == s0); tap(H_TOGGLE, -1, -1); check("then the button pauses", fake.show == SHOW_PLAY); tap(H_TOGGLE, -1, -1);
+  tap(H_LATER, -1, -1); check("+30 s", fake.at == 30000); tap(H_EARLIER, -1, -1); tap(H_EARLIER, -1, -1); tap(H_EARLIER, -1, -1); tap(H_EARLIER, -1, -1); check("not before the beginning", fake.at == 0);
+  fake.at = fake.length - 5000; run_ms(30); u32 end = fake.at; tap(H_LATER, -1, -1); check("not past the end", fake.at == end);
+  spot *bar = find_spot(H_BAR, -1, -1); float bx = bar_x + bar_w / 2, by = bar->y + 30; swipe(bar_x + 10, by, bx, by); check("the bar is pulled to the middle", fake.at > fake.length / 2 - 1500 && fake.at < fake.length / 2 + 1500);
+  check("back stops the film", tap(H_BACK, -1, -1) == UI_STOP && !player_open && depth == 3); run_ms(200); tap(H_BACK, -1, -1); run_ms(200); tap(H_BACK, -1, -1); until(filled, 5000); run_ms(300);
+  /* music */
+  home = top(); int album = -1; for (int i = 0; i < home->rows; i++) if (str_eq(home->r[i].title, "Music")) album = i;
+  for (int i = 0; i < 4; i++) swipe(400, 800, 400, 400); run_ms(2500);
+  int tv = -1; for (int i = 0; i < home->rows; i++) if (str_eq(home->r[i].title, "TV Shows")) tv = i;
+  s0 = started; float down = home->y; tap(H_CARD, tv, 0); until(filled, 5000); run_ms(250); tap(H_CARD, 0, 0); until(filled, 5000); run_ms(250);
+  check("an episode has a page too, and does not play by itself", depth == 3 && top()->fill == FILL_MOVIE && top()->about.type == T_EPISODE && started == s0 && !player_open && find_spot(H_PLAY, -1, -1));
+  tap(H_PLAY, -1, -1); check("play plays it", started == s0 + 1 && ui_queue[0].type == T_EPISODE); tap(H_BACK, -1, -1); check("back leads to its page", !player_open && depth == 3); run_ms(400); tap(H_BACK, -1, -1); run_ms(250); tap(H_BACK, -1, -1); until(filled, 5000); run_ms(600); home = top(); check("home is where it was left", down > 100 && home->y == down);
+  tap(H_CARD, album, 0); until(filled, 5000); run_ms(250); tap(H_CARD, 0, 1);
+  check("a song brings the whole album", ui_count == 3 && ui_at == 1 && fake.sound_only); tap(H_NEXT, -1, -1); check("the next one, then no more", ui_at == 2 && !fake.next); run_ms(50); check("no button for more", !find_spot(H_NEXT, -1, -1));
+  tap(H_BACK, -1, -1); check("music goes on under the pages", fake.show == SHOW_PAUSE && !player_open); run_ms(50); tap(H_TOGGLE, -1, -1); check("and is paused there", fake.show == SHOW_PLAY); tap(H_OPEN_PLAYER, -1, -1); check("and opened again", player_open); tap(H_STOP, -1, -1); check("and stopped", fake.show == SHOW_NOTHING); run_ms(300);
+  /* settings, from wherever the home page has been scrolled to */
+  while (depth > 1) { tap(H_BACK, -1, -1); run_ms(250); } until(filled, 5000); run_ms(300);
+  int opened = 0;
+  for (int n = 0; n < 40; n++) {
+    float to = 300 + (float)(n * 37 % 400); swipe(400, 750, 400, to); if (n % 3 == 0) swipe(600, 300, 200, 300); run_ms(2500);
+    tap(H_SETTINGS, -1, -1); opened += settings_open; if (settings_open) tap(H_BACK, -1, -1); run_ms(200);
+    if (n % 4 == 3) { swipe(400, 300, 400, 900); swipe(400, 300, 400, 900); run_ms(2500); }
+  }
+  check("the settings open every time, 40 times", opened == 40); printf("      %d of 40\n", opened);
+  tap(H_SETTINGS, -1, -1); run_ms(100); tap(H_SET, 1, -1); tap(H_MORE, 5, -1); tap(H_SET, 4, -1); check("settings change", g_set.quality == 2 && g_set.delay == 25 && !g_set.autoplay);
+  u32 n; char *file = (char *)os_load("settings.txt", &n); check("and are kept", strstr(file, "quality=2") && strstr(file, "sound_delay=25") && strstr(file, "autoplay=0")); os_free(file);
+  for (int i = 0; i < 40; i++) tap(H_MORE, 5, -1); check("up to 500 ms", g_set.delay == 500); tap(H_BACK, -1, -1);
+  /* the login ends on the server */
+  str_copy(g_set.token, sizeof g_set.token, "0123456789abcdef0123456789abcdef"); if (depth > 1) tap(H_BACK, -1, -1); run_ms(100); int f = -1; for (int i = 0; i < top()->rows; i++) if (str_eq(top()->r[i].title, "Movies")) f = i;
+  for (int i = 0; i < 4; i++) swipe(400, 400, 400, 900); run_ms(2500); tap(H_ALL, f, 0); os_sleep(800); run_ms(200); check("a login that the server has ended leads back to the setup, in words", login_state == LOGIN_FAILED && !depth && find_spot(H_CONNECT, -1, -1) && str_find(login_text, "sign in again") >= 0);
+}
+
+static void monkey(unsigned seed)
+{
+  srand(seed); staying = 1;
+  u32 end = os_ticks() + 25000; int touches = 0, opened = 0, played = 0;
+  ui_place(10, 56, 748, 856, 0);
+  while ((int)(end - os_ticks()) > 0) {
+    int x = rand() % 768, y = rand() % 1024, k = rand() % 100;
+    if (k < 55) { spot *s = spot_count ? &spots[rand() % spot_count] : 0; if (s && s->id != H_LOGOUT && s->id != H_USE_PASSWORD && s->id != H_OTHER) tap_at(s->x + s->w / 2, s->y + s->h / 2); }
+    else if (k < 60) tap_at((float)x, (float)y);
+    else if (k < 88) swipe((float)x, (float)y, (float)(rand() % 768), (float)(rand() % 1024));
+    else if (k < 91) { ui_place(8, 499, 748, 397, 1); run_ms(50); }
+    else if (k < 94) { ui_place(10, 56, 748, 856, 0); run_ms(50); }
+    else if (k < 96) fake.show = rand() % 4;
+    else if (k < 97) does(ui_touch(rand() % 3, -1000, 5000, t0));
+    else if (k < 98) os_sleep(60);                     /* lets the pages come */
+    else run_ms(rand() % 400);
+    touches++; if (depth > opened) opened = depth; played = started;
+  }
+  printf("      %d touches, %d frames, up to %d pages deep, %d times something played\n", touches, frames, opened, played);
+  check("nothing broke", 1); check("it got about", opened > 2 && played > 3);
+}
+
+int main(int argc, char **argv)
+{
+  u32 n;
+  (void)texts; (void)seen_text; (void)argc;
+  host_folders(getenv("PROJECT"), getenv("DATA"));
+  u8 *font = os_load("content/font.bin", &n);
+  check("the font", draw_font(font, n)); check("a font that is cut off is none", !draw_font(font, n - 1)); draw_load(find);
+  settings_load(); jelly_start(); art_start(); ui_start(); t0 = os_ticks();
+  if (!strcmp(argv[1], "story")) story(getenv("JELLY"), getenv("JELLY_USER"), getenv("JELLY_PASSWORD")); else monkey((unsigned)atoi(argv[2]));
+  printf("%s\n", fails ? "FAILED" : "all ok"); fflush(stdout); _Exit(fails != 0);
+}

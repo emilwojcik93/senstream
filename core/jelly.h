@@ -1,0 +1,77 @@
+/* jelly.h - the settings, the login, and what the Jellyfin server knows */
+#pragma once
+#include "http.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- settings, kept in data\settings.txt ---- */
+typedef struct {
+  char address[160], token[80], user[40], name[48], device[40];
+  int check;                                           /* only a server whose certificate is valid */
+  int quality;                                         /* 0 low, 1 normal, 2 high */
+  int sound_lang, sub_lang;                            /* in LANGS; 0: as the film has it, or no subtitles */
+  int autoplay;                                        /* the next episode by itself */
+  int delay;                                           /* ms that the pictures are held back, for speakers that lag */
+} settings;
+extern settings g_set;
+void settings_load(void);
+void settings_save(void);
+void settings_tell(void);                              /* into the log, without server, user and token */
+typedef struct { const char *name, *code, *other; } language;
+#define LANG_COUNT 10
+extern const language LANGS[LANG_COUNT];
+
+/* ---- what there is to see and hear ---- */
+enum { T_MOVIE, T_SERIES, T_SEASON, T_EPISODE, T_ALBUM, T_ARTIST, T_SONG, T_FOLDER, T_OTHER };
+typedef struct {
+  char id[36], art[36], tag[36], wide[36];             /* art: whose picture it is, "" for none. wide: the tag of a film's wide one */
+  char series[36];
+  char name[100], sub[72];
+  int type, playable, played, number, season;
+  u32 length, at;                                      /* ms; at: how far it has been seen */
+} item;
+enum { SHAPE_TALL, SHAPE_SQUARE, SHAPE_WIDE, SHAPE_LIST };
+typedef struct {
+  char title[64], parent[36];
+  int shape, count, total, cap;
+  item *items;
+  float x, v;                                          /* how far it has been pushed aside */
+} row;
+#define ROWS 16
+enum { FILL_HOME, FILL_GRID, FILL_SERIES, FILL_ALBUM, FILL_MOVIE };
+typedef struct page {
+  int kind, fill, busy, loaded, dropped;               /* busy: the worker has it. Its rows are the worker's then, but for a grid that only grows */
+  item about;                                          /* what the page is of */
+  char text[900], error[200];
+  int rows;
+  row r[ROWS];
+  float y, v;
+  int more;                                            /* a grid: the next part is wanted */
+} page;
+void page_free(page *p);
+
+/* ---- the login ---- */
+enum { LOGIN_NONE, LOGIN_WORKING, LOGIN_CODE, LOGIN_IN, LOGIN_FAILED, LOGIN_NO_CODES };
+extern volatile int login_state;
+extern char login_code[12], login_text[200], login_server[64];
+
+void jelly_start(void);                                /* the worker */
+/* all of these come back at once; the worker does it */
+void jelly_fill(page *p);
+void jelly_connect(void);                              /* reaches the server at g_set.address and asks for a Quick Connect code */
+void jelly_password(const char *name, const char *password);
+void jelly_logout(void);
+void jelly_cancel(void);
+enum { REPORT_START, REPORT_PROGRESS, REPORT_STOP };
+void jelly_report(int what, const item *i, const char *session, u32 at, int paused);
+
+/* for threads of their own, with a connection of their own */
+int jelly_server(server *s);
+const char *jelly_auth(char *out, int cap);            /* the header line that says who we are */
+/* where to stream it from; 0: it cannot be found out, http_error says why */
+int jelly_stream(http *h, const item *i, u32 from, const char *session, char *path, int cap);
+int jelly_next(http *h, const item *after, item *next);      /* the episode after this one; 0: there is none */
+#ifdef __cplusplus
+}
+#endif

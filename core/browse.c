@@ -1,0 +1,698 @@
+/* browse.c - see browse.h.
+ *
+ * A frame is put together from nothing each time, and whatever can be pressed says so while it is drawn (hot). A touch is looked up in
+ * what the last frame has left. LOCK_UI is held throughout, as Qt draws on another thread than it takes touches on. */
+#include "browse.h"
+#include "art.h"
+
+enum { INK = 0xF2F4F8, DIM = 0x98A2B3, FAINT = 0x5B6474, CARD = 0x1A1F29, LIFT = 0x262D3A, BACK = 0x0B0D12, BLUE = 0x00A4DC, RED = 0xF07178 };
+#define EDGE 24.0f
+
+item ui_queue[QUEUE_MOST];
+int ui_count, ui_at;
+u32 ui_from;
+
+static float px, py, pw, ph;
+static int tile;
+static volatile int moving = 1;
+static u32 now, gone;                                  /* this frame's time, and ms since the last one */
+static ui_player pl;
+static int player_open, settings_open, typing_login, other_server;
+static u32 touched;                                    /* the controls over a film stay for a while after a touch */
+
+static const char UNOFFICIAL[] = "Unofficial app. Not made or endorsed by the Jellyfin team.";
+
+/* ---- what can be pressed ---- */
+enum { H_NONE, H_FULL, H_BACK, H_SETTINGS, H_CARD, H_ALL, H_AGAIN, H_PLAY, H_PLAY_START, H_KEY, H_FIELD, H_CHECK, H_CONNECT, H_LOGIN, H_USE_PASSWORD, H_USE_CODE, H_OTHER,
+  H_SET, H_LESS, H_MORE, H_LOGOUT, H_CLIP, H_TOGGLE, H_LATER, H_EARLIER, H_BAR, H_NEXT, H_OPEN_PLAYER, H_STOP, H_NOTHING };
+typedef struct { short id; int a, b; float x, y, w, h; } spot;
+static spot spots[260];
+static int spot_count;
+static spot pressed;
+static float press;                                    /* 0 to 1 */
+static rect view;                                      /* what is clipped to */
+
+static void clip_to(float x, float y, float w, float h) { rect r = { x, y, w, h }; view = r; d_clip(r); }
+static float hot(int id, int a, int b, float x, float y, float w, float h)
+{
+  if (y < view.y) { h -= view.y - y; y = view.y; }
+  if (y + h > view.y + view.h) h = view.y + view.h - y;
+  if (h > 8 && spot_count < (int)(sizeof spots / sizeof *spots)) { spot s = { (short)id, a, b, x, y, w, h }; spots[spot_count++] = s; }
+  return pressed.id == id && pressed.a == a && pressed.b == b ? press : 0;
+}
+static float to(float a, float b, float ms)            /* on its way from a to b */
+{
+  float k = (float)gone / ms, d = b - a;
+  if (k >= 1 || (d < 0.004f && d > -0.004f)) return b;
+  moving = 1;
+  return a + d * k;
+}
+
+/* ---- the finger, and what it moves ---- */
+static struct { float y0, y1; row *r; float most; } bands[ROWS];
+static int band_count;
+static float page_most;                                /* how far the page can go */
+static float set_y, set_v;                             /* the settings' */
+static float *scroll_y = &set_y, *scroll_v = &set_v;
+static struct { int on, drag; float x, y, lx, ly; u32 t; row *r; float most; } finger;      /* drag 1: the page, 2: a row, 3: the bar */
+static float bar_x, bar_w, bar_at = -1;                /* bar_at: where it is being pulled to, 0 to 1 */
+
+/* ---- the pages one has gone through ---- */
+#define DEEP 12
+static page *stack[DEEP], *home_next, *trash[8];
+static int depth;
+static u32 page_since;
+
+static void throw_away(page *p)
+{
+  if (!p) return;
+  memset(&finger, 0, sizeof finger);                   /* nothing may go on pointing into it */
+  band_count = 0; scroll_y = &set_y; scroll_v = &set_v;
+  p->dropped = 1;
+  if (!p->busy) { page_free(p); return; }
+  for (int i = 0; i < 8; i++) if (!trash[i]) { trash[i] = p; return; }      /* with none free it is never given back: small, and rare */
+}
+static page *new_page(int fill, const item *about)
+{
+  page *p = os_alloc(sizeof *p);
+  if (!p) return 0;
+  p->fill = fill;
+  if (about) p->about = *about;
+  jelly_fill(p);
+  return p;
+}
+static void open_page(int fill, const item *about)
+{
+  page *p = depth < DEEP ? new_page(fill, about) : 0;
+  if (p) { stack[depth++] = p; page_since = now; }
+}
+static void close_pages(void) { while (depth) throw_away(stack[--depth]); throw_away(home_next); home_next = 0; }
+
+/* ---- typing ---- */
+static char address[160], user[48], password[96];
+static int field, shift, signs;                        /* field 0: address, 1: user, 2: password */
+static char *field_text(int *cap) { *cap = field == 0 ? (int)sizeof address : field == 1 ? (int)sizeof user : (int)sizeof password; return field == 0 ? address : field == 1 ? user : password; }
+static const char *const KEYS[3][4] = {
+  { "1234567890", "qwertyuiop\xC3\xA5", "asdfghjkl\xC3\xB6\xC3\xA4", "zxcvbnm.-/" },
+  { "1234567890", "QWERTYUIOP\xC3\x85", "ASDFGHJKL\xC3\x96\xC3\x84", "ZXCVBNM.-/" },
+  { "1234567890", "!\"#$%&/()=?", "@+*'^~<>|\\:", "_-;,.{}[]" } };
+enum { K_SHIFT = 1000, K_SIGNS, K_DELETE, K_SPACE };
+
+static void type(int key)
+{
+  int cap, n;
+  char *t = field_text(&cap);
+  n = (int)strlen(t);
+  if (key == K_SHIFT) { shift = !shift; return; }
+  if (key == K_SIGNS) { signs = !signs; return; }
+  if (key == K_DELETE) { while (n && ((u8)t[n - 1] & 0xC0) == 0x80) n--; if (n) n--; t[n] = 0; return; }
+  if (n + 3 >= cap) return;
+  if (key == K_SPACE) key = ' ';
+  if (key >= 0x80) { t[n++] = (char)(0xC0 | key >> 6); t[n++] = (char)(0x80 | (key & 63)); } else t[n++] = (char)key;
+  t[n] = 0;
+  shift = 0;
+}
+
+/* ---- what a press does ---- */
+static int start_one(const item *i, u32 from) { ui_queue[0] = *i; ui_count = 1; ui_at = 0; ui_from = from; player_open = 1; touched = now; return UI_START; }
+static int open_item(const item *i, const row *r, int index)
+{
+  if (i->type == T_SONG && r && r->shape == SHAPE_LIST) {
+    ui_count = r->count < QUEUE_MOST ? r->count : QUEUE_MOST;
+    if (index >= ui_count) index = 0;
+    memcpy(ui_queue, r->items, (size_t)ui_count * sizeof *ui_queue);
+    ui_at = index; ui_from = 0; player_open = 1; touched = now;
+    return UI_START;
+  }
+  if (i->type == T_SERIES) open_page(FILL_SERIES, i);
+  else if (i->type == T_SEASON && i->series[0]) { item s = *i; str_copy(s.id, sizeof s.id, i->series); s.type = T_SERIES; open_page(FILL_SERIES, &s); }
+  else if (i->type == T_ALBUM) open_page(FILL_ALBUM, i);
+  else if (i->type == T_MOVIE || i->playable == 1) open_page(FILL_MOVIE, i);      /* what it is about, and where to begin: nothing plays by itself */
+  else if (i->playable) return start_one(i, i->at);
+  else open_page(FILL_GRID, i);
+  return UI_NOTHING;
+}
+static void set(int which, int by)
+{
+  int *v[] = { &g_set.check, &g_set.quality, &g_set.sound_lang, &g_set.sub_lang, &g_set.autoplay, &g_set.delay };
+  static const int count[] = { 2, 3, LANG_COUNT, LANG_COUNT, 2, 0 };
+  if (which == 5) { int d = *v[5] + 25 * by; if (d >= -300 && d <= 500) *v[5] = d; }
+  else *v[which] = (*v[which] + by + count[which]) % count[which];
+  settings_save(); settings_tell();
+}
+static const char *const PRESSED[H_NOTHING + 1] = { [H_FULL] = "full screen", [H_BACK] = "back", [H_SETTINGS] = "settings", [H_CARD] = "a card", [H_ALL] = "see all", [H_AGAIN] = "try again",
+  [H_PLAY] = "play", [H_PLAY_START] = "from the start", [H_CHECK] = "validate certificate", [H_CONNECT] = "connect", [H_LOGIN] = "log in",
+  [H_USE_PASSWORD] = "use a password", [H_USE_CODE] = "use a code", [H_OTHER] = "other server", [H_SET] = "a setting", [H_LESS] = "a setting, less", [H_MORE] = "a setting, more", [H_LOGOUT] = "log out",
+  [H_CLIP] = "test clip", [H_TOGGLE] = "play or pause", [H_LATER] = "+30 s", [H_EARLIER] = "-10 s", [H_NEXT] = "next", [H_OPEN_PLAYER] = "open the player", [H_STOP] = "stop" };
+static int act(const spot *s)
+{
+  if (s->id > 0 && s->id <= H_NOTHING && PRESSED[s->id]) os_log("[ui] pressed: %s (%d, %d), %d pages deep%s", PRESSED[s->id], s->a, s->b, depth, player_open ? ", in the player" : settings_open ? ", in the settings" : "");
+  page *p = depth ? stack[depth - 1] : 0;
+  switch (s->id) {
+  case H_FULL: return UI_FULL;
+  case H_SETTINGS: settings_open = 1; set_y = set_v = 0; page_since = now; break;
+  case H_BACK:
+    page_since = now;
+    if (player_open) { player_open = 0; return pl.show != SHOW_NOTHING && !pl.sound_only ? UI_STOP : UI_NOTHING; }
+    if (settings_open) settings_open = 0;
+    else if (depth > 1) throw_away(stack[--depth]);
+    break;
+  case H_CARD: if (p && !(p->busy && !p->loaded) && s->a < p->rows && s->b < p->r[s->a].count) return open_item(&p->r[s->a].items[s->b], &p->r[s->a], s->b); break;
+  case H_ALL: if (p && s->a < p->rows) { item l; memset(&l, 0, sizeof l); l.type = T_FOLDER; str_copy(l.id, sizeof l.id, p->r[s->a].parent); str_copy(l.name, sizeof l.name, p->r[s->a].title); l.number = p->r[s->a].shape; open_page(FILL_GRID, &l); } break;
+  case H_AGAIN: if (p && !p->busy) { int f = p->fill; item a = p->about; throw_away(p); depth--; open_page(f, &a); } break;
+  case H_PLAY: if (p) return start_one(&p->about, p->about.at); break;
+  case H_PLAY_START: if (p) return start_one(&p->about, 0); break;
+  case H_KEY: type(s->a); break;
+  case H_FIELD: field = s->a; break;
+  case H_CHECK: g_set.check = !g_set.check; break;
+  case H_CONNECT: str_copy(g_set.address, sizeof g_set.address, address); other_server = 0; typing_login = 0; jelly_connect(); break;
+  case H_USE_PASSWORD: jelly_cancel(); typing_login = 1; field = 1; shift = signs = 0; break;
+  case H_USE_CODE: typing_login = 0; jelly_connect(); break;
+  case H_OTHER: jelly_cancel(); other_server = 1; typing_login = 0; field = 0; break;
+  case H_LOGIN: if (user[0]) { jelly_password(user, password); memset(password, 0, sizeof password); } break;
+  case H_SET: set(s->a, 1); break;
+  case H_LESS: set(s->a, -1); break;
+  case H_MORE: set(s->a, 1); break;
+  case H_LOGOUT: settings_open = 0; player_open = 0; close_pages(); art_forget(); jelly_logout(); return UI_STOP;
+  case H_CLIP: player_open = 1; touched = now; return UI_CLIP;
+  case H_TOGGLE: touched = now; return UI_TOGGLE;
+  case H_LATER: case H_EARLIER: {
+    int t = (int)pl.at + (s->id == H_LATER ? 30000 : -10000);
+    touched = now;
+    ui_from = t < 0 ? 0 : (u32)t;
+    return pl.length && ui_from >= pl.length ? UI_NOTHING : UI_SEEK;
+  }
+  case H_NEXT: touched = now; return UI_NEXT;
+  case H_OPEN_PLAYER: player_open = 1; touched = now; break;
+  case H_STOP: player_open = 0; return UI_STOP;
+  default: break;
+  }
+  return UI_NOTHING;
+}
+
+static int touch(int kind, float x, float y, u32 ticks)
+{
+  now = ticks;
+  if (kind == 0) {
+    int over_film = player_open && !pl.sound_only && pl.show == SHOW_PAUSE && ticks - touched > 3000;
+    int flying = *scroll_v > 60 || *scroll_v < -60;
+    memset(&finger, 0, sizeof finger);
+    finger.on = 1; finger.x = finger.lx = x; finger.y = finger.ly = y; finger.t = ticks;
+    for (int i = 0; i < band_count; i++) if (y >= bands[i].y0 && y < bands[i].y1) { finger.r = bands[i].r; finger.most = bands[i].most; if (finger.r->v > 60 || finger.r->v < -60) flying = 1; finger.r->v = 0; }
+    *scroll_v = 0;
+    pressed.id = H_NONE; press = 0;
+    touched = ticks;
+    if (over_film || flying) return UI_NOTHING;        /* the first touch only brings the controls, or stops what flies */
+    for (int i = spot_count - 1; i >= 0; i--) if (x >= spots[i].x && x < spots[i].x + spots[i].w && y >= spots[i].y && y < spots[i].y + spots[i].h) { pressed = spots[i]; break; }
+    if (pressed.id == H_BAR) finger.drag = 3;
+  }
+  if (!finger.on) return UI_NOTHING;
+  if (finger.drag == 3 && kind != 1 && bar_w > 0) { float k = (x - bar_x) / bar_w; bar_at = k < 0 ? 0 : k > 0.995f ? 0.995f : k; touched = ticks; return UI_NOTHING; }
+  if (kind == 2) {
+    float dx = x - finger.x, dy = y - finger.y, ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (!finger.drag && (ax > 14 || ay > 14)) { finger.drag = finger.r && ax > ay ? 2 : 1; finger.lx = x; finger.ly = y; pressed.id = H_NONE; }
+    if (!finger.drag) return UI_NOTHING;
+    float d = finger.drag == 2 ? finger.lx - x : finger.ly - y, t = (float)(ticks - finger.t), *at = finger.drag == 2 ? &finger.r->x : scroll_y, *v = finger.drag == 2 ? &finger.r->v : scroll_v;
+    *at += d;
+    if (t > 0) { *v = *v * 0.4f + d / t * 1000 * 0.6f; finger.t = ticks; }
+    finger.lx = x; finger.ly = y;
+  }
+  if (kind == 1) {
+    int drag = finger.drag;
+    spot s = pressed;
+    finger.on = 0; finger.drag = 0; pressed.id = H_NONE;
+    if (drag == 3) { float k = bar_at; bar_at = -1; if (k < 0 || x < -500 || !pl.length) return UI_NOTHING; ui_from = (u32)(k * (float)pl.length); return UI_SEEK; }
+    if (drag) { if (ticks - finger.t > 90) { *scroll_v = 0; if (finger.r) finger.r->v = 0; } return UI_NOTHING; }      /* held still before it was lifted */
+    if (s.id != H_NONE && x >= s.x - 12 && x < s.x + s.w + 12 && y >= s.y - 12 && y < s.y + s.h + 12) return act(&s);
+  }
+  return UI_NOTHING;
+}
+int ui_touch(int kind, int x, int y, u32 ticks)
+{
+  os_lock(LOCK_UI);
+  int r = touch(kind, (float)x, (float)y, ticks);
+  moving = 1;
+  os_unlock(LOCK_UI);
+  return r;
+}
+
+/* ---- pieces ---- */
+static void centred(int size, float cx, float y, const char *s, float most, u32 rgb, float a) { float w = d_width(size, s); if (w > most) w = most; d_text(size, cx - w / 2, y, s, most, rgb, a); }
+static void button(int id, int a, float x, float y, float w, float h, const char *s, int strong)
+{
+  float p = hot(id, a, 0, x, y, w, h);
+  d_box(x + p * 2, y + p * 2, w - p * 4, h - p * 4, h / 2, strong ? BLUE : LIFT, 1 - 0.3f * p);
+  centred(NORMAL, x + w / 2, y + h / 2 + 9, s, w - 30, INK, 1);
+}
+static void full_sign(float cx, float cy, float s, float a)      /* four corners */
+{
+  for (int i = 0; i < 4; i++) {
+    float sx = i & 1 ? s : -s, sy = i & 2 ? s : -s, x = cx + sx * 14, y = cy + sy * 14;
+    d_box(x - (sx > 0 ? 10 : 0), y - 1.7f, 10, 3.4f, 1.6f, INK, a);
+    d_box(x - 1.7f, y - (sy > 0 ? 10 : 0), 3.4f, 10, 1.6f, INK, a);
+  }
+}
+static void round_button(int id, float cx, float cy, float r, float a)
+{
+  float p = hot(id, 0, 0, cx - r - 6, cy - r - 6, 2 * r + 12, 2 * r + 12), k = r * (1 - 0.08f * p);
+  d_box(cx - k, cy - k, 2 * k, 2 * k, k, p > 0 ? 0x3A4356 : LIFT, 0.8f * a);
+}
+static void dots(float cx, float cy, float a)
+{
+  int t = (int)(now / 250 % 3);
+  for (int i = 0; i < 3; i++) d_box(cx + (float)(i - 1) * 20 - 5.5f, cy - 5.5f, 11, 11, 5.5f, INK, (i == t ? 1.0f : 0.35f) * a);
+  moving = 1;
+}
+static void clock_text(char *to_, int cap, u32 ms) { u32 s = ms / 1000; if (s >= 3600) fmt(to_, cap, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60); else fmt(to_, cap, "%d:%02d", s / 60, s % 60); }
+
+/* moves on by itself after the finger has gone, and stops at the ends */
+static void roll(float *at, float *v, float most)
+{
+  if (!finger.on || !finger.drag) {
+    if (*v > 5 || *v < -5) { float t = (float)gone; *at += *v * t / 1000; *v -= *v * (t > 200 ? 0.6f : t / 330); moving = 1; } else *v = 0;
+  }
+  if (most < 0) most = 0;
+  if (*at < 0) { *at = 0; *v = 0; }
+  if (*at > most) { *at = most; *v = 0; }
+}
+
+static float header(const char *title, int back)       /* gives where the page begins */
+{
+  float h = tile ? 60 : 76, x = px + EDGE, cy = py + h / 2, right = px + pw - EDGE;
+  clip_to(px, py, pw, ph);
+  d_box(px, py, pw, h, 0, BACK, 1);
+  if (back) {
+    float p = hot(H_BACK, 0, 0, px, py, 84, h);
+    d_text(BIG, x + 6, cy + 13, "\xE2\x80\xB9", 60, p > 0 ? BLUE : INK, 1);
+    x += 44;
+  }
+  if (tile) { hot(H_FULL, 0, 0, right - 44, py, 44 + EDGE, h); full_sign(right - 20, cy, pressed.id == H_FULL ? 0.9f : 1, 1); right -= 72; }
+  if (!settings_open) {                                /* three sliders */
+    float p = hot(H_SETTINGS, 0, 0, right - 50, py, 62, h);
+    static const float KNOB[3] = { 20, 8, 15 };
+    for (int i = 0; i < 3; i++) { float y = cy + (float)(i - 1) * 10; d_box(right - 38, y - 1.5f, 32, 3, 1.5f, p > 0 ? BLUE : INK, 0.9f); d_box(right - 38 + KNOB[i], y - 4.5f, 9, 9, 4.5f, p > 0 ? BLUE : INK, 1); }
+    right -= 64;
+  }
+  if (!back && g_set.name[0]) {                        /* the home page says who is signed in */
+    float w = d_width(SMALL, g_set.name);
+    if (w > 220) w = 220;
+    d_text(SMALL, right - w, cy + 7, g_set.name, 220, DIM, 1); right -= w + 16;
+  }
+  d_text(back ? NORMAL : BIG, x, cy + (back ? 9 : 14), title, right - x - 10, INK, 1);
+  return py + h;
+}
+
+static const float CARD_W[3] = { 160, 160, 288 }, CARD_H[3] = { 240, 160, 162 };
+static void picture(const item *i, int shape, float x, float y, float w, float h, float a)
+{
+  u32 since;
+  float aspect = 1;
+  int s = y + h > view.y - 100 && y < view.y + view.h + 200 && x < px + pw + 170 && x + w > px - 100 ? art_get(i, shape, now, &since, &aspect) : -1;      /* a little ahead of being seen */
+  float in = s < 0 ? 0 : now - since < 220 ? (float)(now - since) / 220 : 1;
+  if (in < 1) d_box(x, y, w, h, 8, CARD, a);
+  if (s >= 0) d_art(s, aspect, x, y, w, h, 8, in * a);
+  if (s >= 0 && in < 1) moving = 1;
+}
+static void card(const item *i, int shape, int r, int k, float x, float y)
+{
+  float w = CARD_W[shape], h = CARD_H[shape];
+  if (x > px + pw + 170 || x + w < px - 100 || y > view.y + view.h + 200 || y + h + 60 < view.y - 100) return;
+  float p = hot(H_CARD, r, k, x, y, w, h + 54), in = 5 * p;
+  picture(i, shape, x + in, y + in, w - 2 * in, h - 2 * in, 1 - 0.25f * p);
+  if (!i->art[0]) d_lines(SMALL, x + 14, y + 34, i->name, w - 28, 26, 4, DIM, 1, 1);
+  if (i->at && i->length) {                            /* how far it has been seen */
+    float k_ = (float)i->at / (float)i->length;
+    d_box(x + 10, y + h - 14, w - 20, 5, 2.5f, 0, 0.6f); d_box(x + 10, y + h - 14, (w - 20) * (k_ > 1 ? 1 : k_), 5, 2.5f, BLUE, 1);
+  } else if (i->played) { d_box(x + w - 32, y + 8, 24, 24, 12, BLUE, 1); d_box(x + w - 25, y + 15, 10, 10, 5, INK, 1); }
+  d_text(SMALL, x, y + h + 24, i->name, w, INK, 1);
+  d_text(SMALL, x, y + h + 48, i->sub, w, DIM, 1);
+}
+
+/* ---- the pages ---- */
+static float about(page *p, float y)                   /* what is at the top of a page of one thing */
+{
+  const item *i = &p->about;
+  int wide = p->fill == FILL_MOVIE && i->type != T_MOVIE, shape = p->fill == FILL_ALBUM ? SHAPE_SQUARE : wide ? SHAPE_WIDE : SHAPE_TALL;      /* an episode's picture is one out of it */
+  float h = CARD_H[shape], x = px + EDGE, tx = x + CARD_W[shape] + 24, w = px + pw - EDGE - tx;
+  picture(i, shape, x, y, CARD_W[shape], h, 1);
+  int n = d_lines(BIG, tx, y + 36, i->name, w, 44, wide ? 2 : 3, INK, 1, 1);
+  float ty = y + 36 + (float)n * 44 - 8;
+  char t[120], l[20];
+  if (i->length) { clock_text(l, sizeof l, i->length); fmt(t, sizeof t, i->sub[0] ? "%s   %s" : "%s%s", i->sub, l); } else str_copy(t, sizeof t, i->sub);
+  d_text(SMALL, tx, ty, t, w, DIM, 1);
+  if (p->fill != FILL_MOVIE) return y + h + 28;
+  float by = y + h - 60;
+  if (by < ty + 20) by = ty + 20;
+  if (wide) { by = y + h + 28; tx = x; }               /* under the picture: there is no room beside it */
+  if (i->at) {
+    static const char again[] = "Play from beginning";
+    clock_text(l, sizeof l, i->at); fmt(t, sizeof t, "Resume from %s", l);
+    float a = d_width(NORMAL, t) + 40, b = d_width(NORMAL, again) + 40;
+    button(H_PLAY, 0, tx, by, a, 60, t, 1);
+    if (tx + a + 12 + b > px + pw - EDGE) { tx -= a + 12; by += 72; }      /* no room beside it: under it */
+    button(H_PLAY_START, 0, tx + a + 12, by, b, 60, again, 0);
+  } else button(H_PLAY, 0, tx, by, 200, 60, "Play", 1);
+  y = by + 60 + 44;
+  n = d_lines(SMALL, x, y, p->text, pw - 2 * EDGE, 30, 40, DIM, 1, 1);
+  return y + (float)n * 30;
+}
+static float list_row(page *p, int k, float y)
+{
+  const row *r = &p->r[0];
+  const item *i = &r->items[k];
+  float x = px + EDGE, w = pw - 2 * EDGE;
+  if (y > view.y + view.h || y + 68 < view.y) return y + 68;
+  int on = pl.show != SHOW_NOTHING && str_eq(pl.now.id, i->id);
+  float q = hot(H_CARD, 0, k, x, y, w, 68);
+  char t[20];
+  if (q > 0) d_box(x - 8, y + 2, w + 16, 64, 10, CARD, q);
+  fmt(t, sizeof t, "%d", i->number ? i->number : k + 1);
+  d_text(SMALL, x + 4, y + 42, t, 40, FAINT, 1);
+  d_text(NORMAL, x + 52, y + 43, i->name, w - 150, on ? BLUE : INK, 1);
+  clock_text(t, sizeof t, i->length);
+  d_text(SMALL, x + w - 4 - d_width(SMALL, t), y + 42, t, 90, DIM, 1);
+  d_box(x, y + 67, w, 1, 0, LIFT, 0.7f);
+  return y + 68;
+}
+static void show_page(page *p, float top, float bottom)
+{
+  float in = now - page_since < 180 ? (float)(now - page_since) / 180 : 1;
+  int grid = p->fill == FILL_GRID, usable = p->loaded || (grid && !p->busy);
+  if (in < 1) moving = 1;
+  clip_to(px, top, pw, bottom - top);
+  scroll_y = &p->y; scroll_v = &p->v;
+  static const page *most_of;                          /* page_most is of the page that was drawn last: another one is not held to it */
+  if (most_of != p) { most_of = p; page_most = 1e9f; }
+  roll(&p->y, &p->v, page_most);
+  float y = top - (float)(int)p->y + (1 - in) * 30 + 6, start = y;
+  if (!grid && p->fill != FILL_HOME) y = about(p, y + 8);
+  if (p->error[0] && !p->busy) {
+    int n = d_lines(NORMAL, px + 60, y + 60, p->error, pw - 120, 36, 4, INK, 1, 1);
+    button(H_AGAIN, 0, px + pw / 2 - 100, y + 50 + (float)n * 36, 200, 60, "Retry", 0);
+  } else if (!usable) dots(px + pw / 2, (y + bottom) / 2, 1);
+  else if (!p->rows || (grid && !p->r[0].count)) { if (p->fill != FILL_MOVIE) centred(NORMAL, px + pw / 2, y + 80, "Nothing here.", pw - 80, DIM, 1); }
+  if (usable || (grid && p->rows)) for (int k = 0; k < p->rows; k++) {
+    row *r = &p->r[k];
+    if (r->shape == SHAPE_LIST) { for (int i = 0; i < r->count; i++) y = list_row(p, i, y); continue; }
+    float w = CARD_W[r->shape], h = CARD_H[r->shape];
+    if (grid) {
+      int across = (int)((pw - 2 * EDGE + 20) / (w + 20));
+      float gap = across > 1 ? (pw - 2 * EDGE - w * (float)across) / (float)(across - 1) : 0;
+      for (int i = 0; i < r->count; i++) card(&r->items[i], r->shape, k, i, px + EDGE + (float)(i % across) * (w + gap), y + (float)(i / across) * (h + 74));
+      y += (float)((r->count + across - 1) / across) * (h + 74);
+      if (r->count < r->total) {
+        if (!p->busy && !p->error[0] && y < bottom + 900) jelly_fill(p);
+        dots(px + pw / 2, y + 20, 1); y += 60;
+      }
+      continue;
+    }
+    char title[90];
+    fmt(title, sizeof title, p->fill == FILL_HOME && r->parent[0] ? "Recently Added in %s" : "%s", r->title);
+    d_text(NORMAL, px + EDGE, y + 32, title, pw - 240, INK, 1);
+    if (r->parent[0]) { float q = hot(H_ALL, k, 0, px + pw - 150, y, 150, 50); d_text(SMALL, px + pw - EDGE - d_width(SMALL, "See all \xE2\x80\xBA"), y + 31, "See all \xE2\x80\xBA", 140, q > 0 ? INK : BLUE, 1); }
+    y += 50;
+    float most = (float)r->count * (w + 16) - 16 - (pw - 2 * EDGE);
+    if (band_count < ROWS) { bands[band_count].y0 = y < view.y ? view.y : y; bands[band_count].y1 = y + h + 54; bands[band_count].r = r; bands[band_count++].most = most; }
+    roll(&r->x, &r->v, most);
+    for (int i = 0; i < r->count; i++) card(&r->items[i], r->shape, k, i, px + EDGE + (float)i * (w + 16) - r->x, y);
+    y += h + 54 + 26;
+  }
+  page_most = y + 20 - start - (bottom - top);
+}
+
+/* ---- settings ---- */
+static float set_row(int which, float y, const char *name, const char *value, int on)      /* on 0/1: a switch, 2: a choice, 3: less and more */
+{
+  float x = px + EDGE, w = pw - 2 * EDGE, r = x + w;
+  float q = on < 3 ? hot(H_SET, which, 0, x, y, w, 76) : 0;
+  if (q > 0) d_box(x - 8, y + 2, w + 16, 72, 10, CARD, q);
+  d_text(NORMAL, x, y + 47, name, w - 300, INK, 1);
+  if (on < 2) { static float k[6]; k[which] = to(k[which], (float)on, 60); d_box(r - 64, y + 21, 64, 34, 17, on ? BLUE : LIFT, 1); d_box(r - 60 + 30 * k[which], y + 25, 26, 26, 13, INK, 1); }
+  else if (on == 2) d_text(NORMAL, r - d_width(NORMAL, value), y + 47, value, 280, BLUE, 1);
+  else {
+    button(H_LESS, which, r - 270, y + 10, 70, 56, "\xE2\x88\x92", 0); button(H_MORE, which, r - 70, y + 10, 70, 56, "+", 0);
+    centred(NORMAL, r - 135, y + 47, value, 120, INK, 1);
+  }
+  d_box(x, y + 75, w, 1, 0, LIFT, 0.7f);
+  return y + 76;
+}
+static void show_settings(float top, float bottom)
+{
+  static const char *const quality[3] = { "700 kbps", "1.5 Mbps", "3 Mbps" };
+  static float most;
+  char t[40], who[260];
+  clip_to(px, top, pw, bottom - top);
+  scroll_y = &set_y; scroll_v = &set_v;
+  roll(&set_y, &set_v, most);
+  float y = top - (float)(int)set_y, start = y;
+  fmt(who, sizeof who, "Signed in as %s", g_set.name);
+  d_text(NORMAL, px + EDGE, y + 38, who, pw - 2 * EDGE, INK, 1); d_text(SMALL, px + EDGE, y + 68, g_set.address, pw - 2 * EDGE, DIM, 1);
+  y += 88;
+  y = set_row(1, y, "Video Quality", quality[g_set.quality], 2);
+  y = set_row(2, y, "Preferred audio language", g_set.sound_lang ? LANGS[g_set.sound_lang].name : "Any language", 2);
+  y = set_row(3, y, "Preferred subtitle language", g_set.sub_lang ? LANGS[g_set.sub_lang].name : "Off", 2);
+  y = set_row(4, y, "Play next episode automatically", "", g_set.autoplay);
+  fmt(t, sizeof t, "%d ms", g_set.delay);
+  y = set_row(5, y, "Video Delay", t, 3);
+  y = set_row(0, y, "Validate certificate", "", g_set.check);
+  if (str_find(g_set.address, "http://") == 0) { int n = d_lines(SMALL, px + EDGE, y + 34, "This connection is not secure. Others on the network may be able to read your password.", pw - 2 * EDGE, 28, 3, RED, 1, 1); y += 18 + 28 * (float)n; }
+  y += 24;
+  button(H_LOGOUT, 0, px + EDGE, y, 220, 60, "Sign Out", 0); button(H_CLIP, 0, px + EDGE + 240, y, 300, 60, "Test clip from USB", 0);
+  y += 90;
+  d_text(SMALL, px + EDGE, y + 10, "Jellyfin for Sensus " APP_VERSION, 400, FAINT, 1);
+  d_text(SMALL, px + EDGE, y + 38, UNOFFICIAL, pw - 2 * EDGE, FAINT, 1);
+  most = y + 68 - start - (bottom - top);
+}
+
+/* ---- setting up ---- */
+static void keyboard(float bottom)
+{
+  float kh = 66, y = bottom - 5 * kh - 8, w = (pw - 16) / 11;
+  for (int r = 0; r < 4; r++, y += kh) {
+    const char *k = KEYS[signs ? 2 : shift][r];
+    int n = 0;
+    for (const char *s = k; *s; s++) if (((u8)*s & 0xC0) != 0x80) n++;
+    float x = px + (pw - (float)n * w) / 2;
+    for (int i = 0; i < n; i++, x += w) {
+      char t[3] = { *k++, 0, 0 };
+      int code = (u8)t[0];
+      if (code >= 0x80) { t[1] = *k++; code = (code & 31) << 6 | (t[1] & 63); }
+      float p = hot(H_KEY, code, r, x, y, w, kh);
+      d_box(x + 3, y + 3, w - 6, kh - 6, 9, p > 0 ? BLUE : LIFT, 1);
+      centred(NORMAL, x + w / 2, y + kh / 2 + 9, t, w, INK, 1);
+    }
+  }
+  static const struct { int code; float w; const char *text; } LAST[4] = { { K_SHIFT, 2, "Shift" }, { K_SIGNS, 2, "#+=" }, { K_SPACE, 4.5f, "Space" }, { K_DELETE, 2.5f, "Delete" } };
+  float x = px + 8;
+  for (int i = 0; i < 4; x += LAST[i++].w * w) {
+    float p = hot(H_KEY, LAST[i].code, 9, x, y, LAST[i].w * w, kh);
+    int on = (LAST[i].code == K_SHIFT && shift) || (LAST[i].code == K_SIGNS && signs);
+    d_box(x + 3, y + 3, LAST[i].w * w - 6, kh - 6, 9, p > 0 || on ? BLUE : CARD, 1);
+    centred(SMALL, x + LAST[i].w * w / 2, y + kh / 2 + 7, LAST[i].text, 200, INK, 1);
+  }
+}
+static void text_field(int which, float y, const char *name, const char *text, const char *example)
+{
+  float x = px + EDGE, w = pw - 2 * EDGE;
+  char s[100];
+  hot(H_FIELD, which, 0, x, y, w, 96);
+  d_text(SMALL, x, y + 20, name, w, DIM, 1);
+  d_box(x, y + 32, w, 60, 10, field == which ? BLUE : LIFT, 1); d_box(x + 2, y + 34, w - 4, 56, 8, CARD, 1);
+  if (which == 2) { int n = 0; for (const char *c = text; *c && n < 40; c++) if (((u8)*c & 0xC0) != 0x80) s[n++] = '*'; s[n] = 0; text = s; }
+  while (d_width(NORMAL, text) > w - 50) { text++; while (((u8)*text & 0xC0) == 0x80) text++; }      /* its end is what is being typed */
+  if (*text) d_text(NORMAL, x + 16, y + 71, text, w, INK, 1); else d_text(NORMAL, x + 16, y + 71, example, w - 30, FAINT, 1);
+  if (field == which) { if (now / 500 % 2) d_box(x + 18 + d_width(NORMAL, text), y + 44, 2.5f, 36, 1, INK, 1); moving = 1; }
+}
+static void set_up(void)
+{
+  float bottom = py + ph, cx = px + pw / 2, w = pw - 2 * EDGE, y;
+  int state = login_state;
+  clip_to(px, py, pw, ph);
+  if (tile) {
+    centred(BIG, cx, py + 120, "Jellyfin", w, INK, 1);
+    centred(NORMAL, cx, py + 170, "Open in full screen to set up.", w, DIM, 1);
+    button(H_FULL, 0, cx - 130, py + 215, 260, 64, "Full screen", 1);
+    return;
+  }
+  if (state == LOGIN_CODE) {
+    char t[24];
+    int n = 0;
+    centred(NORMAL, cx, py + 130, login_server[0] ? login_server : "Jellyfin", w, DIM, 1);
+    centred(BIG, cx, py + 185, "Quick Connect code", w, INK, 1);
+    d_box(cx - 200, py + 235, 400, 110, 18, CARD, 1);
+    for (int i = 0; login_code[i] && n < 20; i++) { if (i == 3) t[n++] = ' '; t[n++] = login_code[i]; t[n++] = ' '; }
+    t[n ? n - 1 : 0] = 0;
+    centred(BIG, cx, py + 304, t, 390, INK, 1);
+    d_lines(NORMAL, px + 80, py + 410, "To sign in, open Jellyfin on a device where you are already signed in, select Quick Connect in the user menu and enter this code.", pw - 160, 38, 5, DIM, 1, 1);
+    dots(cx, py + 580, 0.6f);
+    button(H_USE_PASSWORD, 0, cx - 170, bottom - 180, 340, 60, "Manual Login", 0); button(H_OTHER, 0, cx - 170, bottom - 100, 340, 60, "Change Server", 0);
+    return;
+  }
+  if (!other_server && (typing_login || state == LOGIN_NO_CODES)) {
+    if (field == 0) field = 1;
+    d_text(BIG, px + EDGE, py + 58, "Please sign in", w, INK, 1);
+    text_field(1, py + 84, "Username", user, ""); text_field(2, py + 190, "Password", password, "");
+    y = py + 312;
+    if (state == LOGIN_WORKING) dots(px + EDGE + 100, y + 30, 1); else button(H_LOGIN, 0, px + EDGE, y, 200, 60, "Sign In", 1);
+    button(H_USE_CODE, 0, px + EDGE + 216, y, 250, 60, "Quick Connect", 0); button(H_OTHER, 0, px + EDGE + 482, y, 218, 60, "Change Server", 0);
+    if (state == LOGIN_FAILED || state == LOGIN_NO_CODES) d_lines(SMALL, px + EDGE, y + 94, login_text, w, 28, 3, state == LOGIN_FAILED ? RED : DIM, 1, 1);
+    keyboard(bottom);
+    return;
+  }
+  field = 0;
+  d_text(BIG, px + EDGE, py + 58, "Connect to Server", w, INK, 1);
+  text_field(0, py + 84, "Host", address, "https://jellyfin.example.com");
+  float q = hot(H_CHECK, 0, 0, px + EDGE, py + 190, w, 70);
+  static float knob = 1;
+  knob = to(knob, (float)g_set.check, 60);
+  d_box(px + EDGE, py + 208, 64, 34, 17, g_set.check ? BLUE : LIFT, 1 - 0.3f * q); d_box(px + EDGE + 4 + 30 * knob, py + 212, 26, 26, 13, INK, 1);
+  d_text(NORMAL, px + EDGE + 82, py + 234, "Validate certificate", 300, INK, 1);
+  if (state == LOGIN_WORKING) dots(px + pw - EDGE - 100, py + 226, 1); else button(H_CONNECT, 0, px + pw - EDGE - 200, py + 194, 200, 62, "Connect", 1);
+  const char *say = state == LOGIN_FAILED ? login_text : !str_find(address, "http://") ? "This connection is not secure. Others on the network may be able to read your password."
+                  : !g_set.check ? "The server's certificate is not checked. Only use this with your own server." : "Video uses about 300 MB to 1.4 GB of data per hour.";
+  d_lines(SMALL, px + EDGE, py + 296, say, w, 28, 4, state == LOGIN_FAILED ? RED : DIM, 1, 1);
+  d_lines(SMALL, px + EDGE, py + 436, UNOFFICIAL, w - 330, 28, 2, FAINT, 1, 1);
+  button(H_CLIP, 0, px + pw - EDGE - 300, py + 414, 300, 60, "Test clip from USB", 0);
+  keyboard(bottom);
+}
+
+/* ---- the player ---- */
+static void show_player(rect *film)
+{
+  static float seen;
+  int film_on = !pl.sound_only && pl.show != SHOW_NOTHING, stay = !film_on || pl.show != SHOW_PAUSE || now - touched < 3000 || bar_at >= 0;
+  float cx = px + pw / 2, cy = py + ph / 2, a;
+  clip_to(px, py, pw, ph);
+  seen = to(seen, stay ? 1 : 0, 90);
+  if (film_on && pl.show == SHOW_PAUSE && stay) moving = 1;      /* until they go */
+  a = seen;
+  if (film_on) { film->x = px; film->y = py; film->w = pw; film->h = ph; }
+  if (a <= 0) return;
+  if (pl.sound_only) {
+    float s = tile ? 150 : 300, y = tile ? py + 66 : py + 110;
+    u32 since;
+    float aspect;
+    int art = art_get(&pl.now, SHAPE_SQUARE, now, &since, &aspect);
+    if (tile) { if (art >= 0) d_art(art, aspect, px + EDGE, y, s, s, 12, 1); else d_box(px + EDGE, y, s, s, 12, CARD, 1);
+      d_text(NORMAL, px + EDGE + s + 24, y + 40, pl.now.name, pw - s - 250, INK, 1); d_text(SMALL, px + EDGE + s + 24, y + 72, pl.now.sub, pw - s - 250, DIM, 1); }
+    else { if (art >= 0) d_art(art, aspect, cx - s / 2, y, s, s, 14, 1); else d_box(cx - s / 2, y, s, s, 14, CARD, 1);
+      centred(BIG, cx, y + s + 60, pl.now.name, pw - 80, INK, 1); centred(NORMAL, cx, y + s + 98, pl.now.sub, pw - 80, DIM, 1); }
+    cy = tile ? py + ph - 130 : py + ph - 220;
+  } else { d_box(px, py, pw, 110, 0, 0, 0.55f * a); d_box(px, py + ph - 120, pw, 120, 0, 0, 0.55f * a); }
+
+  { float p = hot(H_BACK, 0, 0, px, py, 100, 84); d_text(BIG, px + EDGE + 6, py + 54, "\xE2\x80\xB9", 60, p > 0 ? BLUE : INK, a); }
+  if (!pl.sound_only) { d_text(NORMAL, px + 80, py + 42, pl.now.name, pw - 190, INK, a); d_text(SMALL, px + 80, py + 72, pl.now.sub, pw - 190, DIM, a); }
+  if (tile) { hot(H_FULL, 0, 0, px + pw - 100, py, 100, 84); full_sign(px + pw - EDGE - 20, py + 42, 1, a); }
+  int ends = pl.length > 0;                            /* a test clip has no length: no going back and forth */
+  if (ends && pl.show != SHOW_NOTHING) {
+    round_button(H_EARLIER, cx - 130, cy, 40, a); centred(SMALL, cx - 130, cy + 7, "\xE2\x88\x92""10 s", 80, INK, a);
+    round_button(H_LATER, cx + 130, cy, 40, a); centred(SMALL, cx + 130, cy + 7, "+30 s", 80, INK, a);
+  }
+  if (pl.next) { round_button(H_NEXT, cx + 240, cy, 40, a); d_triangle(cx + 236, cy, 13, INK, a); d_box(cx + 250, cy - 13, 4, 26, 1.5f, INK, a); }
+  if (pl.sound_only) { round_button(H_STOP, cx - 240, cy, 40, a); d_box(cx - 251, cy - 11, 22, 22, 3, INK, a); }
+  if (pl.show == SHOW_BUSY) { d_box(cx - 52, cy - 52, 104, 104, 52, LIFT, 0.8f * a); dots(cx, cy, a); }
+  else {
+    round_button(H_TOGGLE, cx, cy, 52, a);
+    if (pl.show == SHOW_PAUSE) { d_box(cx - 16, cy - 21, 10, 42, 2.5f, INK, a); d_box(cx + 6, cy - 21, 10, 42, 2.5f, INK, a); } else d_triangle(cx, cy, 23, INK, a);
+  }
+  if (pl.text && pl.text[0]) {
+    int n = d_lines(NORMAL, 0, 0, pl.text, pw - 120, 34, 3, INK, 1, 0);
+    float y = cy + 70, h = (float)n * 34 + 20;
+    if (pl.sound_only) y = cy - 70 - h;
+    d_box(px + 40, y, pw - 80, h, 14, 0, 0.7f);
+    d_lines(NORMAL, px + 60, y + 36, pl.text, pw - 120, 34, 3, INK, 1, 1);
+  }
+  if (!ends) return;
+  char t[24];
+  u32 at = bar_at >= 0 ? (u32)(bar_at * (float)pl.length) : pl.at;
+  float k = (float)at / (float)pl.length, y = py + ph - 44;
+  bar_x = px + 110; bar_w = pw - 220;
+  hot(H_BAR, 0, 0, bar_x - 20, y - 30, bar_w + 40, 60);
+  if (k > 1) k = 1;
+  d_box(bar_x, y - 3, bar_w, 6, 3, INK, 0.25f * a); d_box(bar_x, y - 3, bar_w * k, 6, 3, BLUE, a);
+  float kr = bar_at >= 0 ? 14 : 9;
+  d_box(bar_x + bar_w * k - kr, y - kr, 2 * kr, 2 * kr, kr, INK, a);
+  clock_text(t, sizeof t, at); d_text(SMALL, bar_x - 18 - d_width(SMALL, t), y + 7, t, 100, INK, a);
+  clock_text(t, sizeof t, pl.length); d_text(SMALL, bar_x + bar_w + 18, y + 7, t, 100, DIM, a);
+}
+static float small_player(void)                        /* music goes on under the pages; gives where they end */
+{
+  float h = tile ? 66 : 84, y = py + ph - h, cy = y + h / 2;
+  clip_to(px, py, pw, ph);
+  hot(H_OPEN_PLAYER, 0, 0, px, y, pw, h);
+  d_box(px, y, pw, h, 0, CARD, 1);
+  if (pl.length) d_box(px, y, pw * ((float)pl.at / (float)pl.length), 3, 0, BLUE, 1);
+  u32 since;
+  float aspect;
+  int art = art_get(&pl.now, SHAPE_SQUARE, now, &since, &aspect);
+  if (art >= 0) d_art(art, aspect, px + 12, y + 10, h - 20, h - 20, 6, 1);
+  d_text(NORMAL, px + h + 8, cy - (tile ? -2 : 2), pl.now.name, pw - h - 130, INK, 1);
+  d_text(SMALL, px + h + 8, cy + (tile ? 24 : 26), pl.now.sub, pw - h - 130, DIM, 1);
+  float cx = px + pw - 56;
+  hot(H_TOGGLE, 0, 0, cx - 50, y, 106, h);
+  if (pl.show == SHOW_BUSY) dots(cx, cy, 1);
+  else if (pl.show == SHOW_PAUSE) { d_box(cx - 13, cy - 16, 8, 32, 2, INK, 1); d_box(cx + 5, cy - 16, 8, 32, 2, INK, 1); }
+  else d_triangle(cx, cy, 17, INK, 1);
+  return y;
+}
+
+/* ---- a frame ---- */
+static int drawn_login = -1;
+int ui_frame(u32 ticks, rect *film)
+{
+  memset(film, 0, sizeof *film);
+  os_lock(LOCK_UI);
+  gone = ticks - now;
+  if (gone > 100) gone = 16;                           /* nothing was drawn for a while: begin gently */
+  now = ticks;
+  moving = 0; art_news = 0;                            /* before anything is read: a change from now on sets it again */
+  spot_count = band_count = 0;
+  for (int i = 0; i < 8; i++) if (trash[i] && !trash[i]->busy) { page_free(trash[i]); trash[i] = 0; }
+  if (pw <= 0 || ph <= 0) { os_unlock(LOCK_UI); return 0; }
+  press = pressed.id ? to(press, 1, 40) : 0;
+  int state = drawn_login = login_state, in = state == LOGIN_IN;
+  if (player_open) show_player(film);
+  else if (!in) { if (depth && state != LOGIN_WORKING) { close_pages(); settings_open = 0; } set_up(); }
+  else {
+    if (!depth) { typing_login = other_server = 0; open_page(FILL_HOME, 0); }
+    if (home_next && !home_next->busy && !finger.on) {      /* a newer home page takes the place of the old one, where that was */
+      if (home_next->loaded && depth) { home_next->y = stack[0]->y; throw_away(stack[0]); stack[0] = home_next; } else throw_away(home_next);
+      home_next = 0;
+    }
+    float bottom = pl.show != SHOW_NOTHING && pl.sound_only ? small_player() : py + ph;
+    page *p = depth ? stack[depth - 1] : 0;
+    if (settings_open) show_settings(py + (tile ? 60 : 76), bottom);
+    else if (p) show_page(p, py + (tile ? 60 : 76), bottom);
+    header(settings_open ? "Settings" : p && depth > 1 && p->fill == FILL_GRID ? p->about.name : depth > 1 ? "" : "Jellyfin", settings_open || depth > 1);
+  }
+  os_unlock(LOCK_UI);
+  return 1;
+}
+int ui_moving(void)
+{
+  int fresh = 0;
+  if (moving || art_news || login_state != drawn_login) return 1;
+  os_lock(LOCK_UI);
+  if (home_next && !home_next->busy && !finger.on) fresh = 1;
+  os_unlock(LOCK_UI);
+  return fresh;
+}
+
+void ui_place(int x, int y, int w, int h, int small) { os_lock(LOCK_UI); px = (float)x; py = (float)y; pw = (float)w; ph = (float)h; tile = small; touched = now; moving = 1; os_unlock(LOCK_UI); }
+
+void ui_playing(const ui_player *p)
+{
+  os_lock(LOCK_UI);
+  int was = pl.show;
+  if (p->show != pl.show || p->text != pl.text || p->at / 500 != pl.at / 500 || !str_eq(p->now.id, pl.now.id)) moving = 1;
+  if (p->show != pl.show && p->show == SHOW_PAUSE) touched = now;
+  pl = *p;
+  if (was != SHOW_NOTHING && pl.show == SHOW_NOTHING) {      /* over: what was seen is under Continue watching now, or no longer */
+    if (!(p->text && p->text[0])) player_open = 0;
+    if (depth && !home_next && login_state == LOGIN_IN) home_next = new_page(FILL_HOME, 0);
+    page *top = depth ? stack[depth - 1] : 0;
+    if (top && top->fill == FILL_MOVIE && top->loaded && !top->busy && login_state == LOGIN_IN) jelly_fill(top);      /* how far it has been seen now */
+  }
+  os_unlock(LOCK_UI);
+}
+void ui_start(void) { str_copy(address, sizeof address, g_set.address[0] ? g_set.address : "https://"); str_copy(user, sizeof user, g_set.name); }

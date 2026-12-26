@@ -14,7 +14,8 @@ for help with it.
 - Settings: video quality, sound language, subtitles (drawn into the picture by the server), next episode, video delay, Validate certificate.
 - A button for the full screen in the small place on the home screen, both while browsing and over a film.
 
-All of it passes in the emulator against a real Jellyfin 12.4. **None of it has run in a car yet.** There is no search. Live TV and books are left out.
+All of it passes in the emulator against a real Jellyfin 12.4. **None of it has run in a car yet.** Live TV and books are left out.
+What is planned is in the [issues](https://github.com/mackattack3k/senstream/issues).
 It has only the decoder of the 3.2 (`libomxr_core.dll`). A 3.0 would play the sound without a picture.
 
 ## Internet

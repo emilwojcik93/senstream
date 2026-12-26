@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-#define APP_FOLDER L"Jellyfin"                         /* on a USB stick, and in the log folder all apps share */
+#define APP_FOLDER L"Senstream"                        /* on a USB stick, and in the log folder all apps share */
 
 /* ---- log.c ---- */
 enum { LOG_ERROR, LOG_INFO, LOG_DETAIL };

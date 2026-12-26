@@ -1,6 +1,6 @@
 # Whose work this is
 
-SensusJellyfin is under the GPL 3.0 (`LICENSE`), as it contains parts of Android Auto+.
+Senstream is under the GPL 3.0 (`LICENSE`), as it contains parts of Android Auto+.
 
 | Part | By | Licence |
 |---|---|---|

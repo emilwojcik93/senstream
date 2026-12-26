@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs build/pkg/SensusJellyfin.exe, the very file for the unit, in an ARM emulator, with real clips on a made-up USB stick.
+"""Runs build/pkg/Senstream.exe, the very file for the unit, in an ARM emulator, with real clips on a made-up USB stick.
 
   .venv/bin/python tests/emulate.py <film|plain|silent|taken|broken|leave|server|tls>     one of the stories below; tests/run.py runs them all
   server and tls need JELLY, JELLY_USER and JELLY_PASSWORD in the environment: a Jellyfin made for testing, see README
@@ -35,7 +35,7 @@ OUT = os.path.join(HERE, "build", "emulate", CPU + "-" + STORY)
 UNIT = os.path.join(OUT, "unit")
 APP = "\\HDD3\\Qt\\0x000000e8\\app\\"
 DATA = os.path.join(UNIT, "HDD3", "Qt", "0x000000e8", "data")
-STICK = os.path.join(UNIT, "UH1", "Jellyfin")
+STICK = os.path.join(UNIT, "UH1", "Senstream")
 STUBS, HEAP, HEAP_SIZE, STACKS, STACK, BACK = 0x70000000, 0x20000000, 0x08000000, 0x60000000, 0x100000, 0x700FFF00
 R = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
 NEVER = float("inf")
@@ -110,7 +110,7 @@ def fences():
 
 
 # ---- the program ----
-exe = open(os.path.join(PKG, "SensusJellyfin.exe"), "rb").read()
+exe = open(os.path.join(PKG, "Senstream.exe"), "rb").read()
 pe = struct.unpack_from("<I", exe, 0x3C)[0]
 opt = pe + 24
 entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
@@ -350,7 +350,7 @@ def on_call(_uc, at, _size, _):
         a, b = real(wstr(arg(0))), real(wstr(arg(1)))
         if os.path.exists(a) and not os.path.exists(b): os.rename(a, b); r = 1
     elif n == "GetLastError": r = last_error
-    elif n == "GetModuleFileNameW": wput(arg(1), APP + "SensusJellyfin.exe"); r = len(APP) + 18
+    elif n == "GetModuleFileNameW": wput(arg(1), APP + "Senstream.exe"); r = len(APP) + 13
     # files
     elif n == "CreateFileW":
         p, w, how = real(wstr(arg(0))), arg(1) & 0x40000000, arg(4)

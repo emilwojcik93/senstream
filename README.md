@@ -1,4 +1,4 @@
-# SensusJellyfin
+# Senstream, a Jellyfin client
 
 A Jellyfin player for the Volvo Sensus head unit **IHU 3.2** (Windows CE 7, ARM), installed through aaayd's Homebrew. For use while parked.
 
@@ -30,11 +30,11 @@ With "Validate certificate" off, any certificate is taken: use that only for a s
 
 1. `.venv/bin/python build.py car AB` makes `build/car`. Each build needs higher letters than the last one installed.
 2. Put the VBF on a USB stick and install it with Homebrew: Repositories, Install from USB.
-3. `.venv/bin/python tools/make-clip.py /Volumes/<stick>/Jellyfin` puts two test clips on a stick. Each has a flash and a beep every second.
+3. `.venv/bin/python tools/make-clip.py /Volumes/<stick>/Senstream` puts two test clips on a stick. Each has a flash and a beep every second.
    Add a film of your own with `tools/make-clip.py <folder> <film> [seconds]`.
-4. Parked, open Jellyfin, go to full screen and press "Test clip from USB". Each press plays the next clip. This needs no internet.
+4. Parked, open Senstream, go to full screen and press "Test clip from USB". Each press plays the next clip. This needs no internet.
    After the login the same button is in the settings.
-5. Leave the stick in for ten seconds afterwards. The logs are then in its `Jellyfin` folder, as `view-NNNN.log`, one for each run.
+5. Leave the stick in for ten seconds afterwards. The logs are then in its `Senstream` folder, as `view-NNNN.log`, one for each run.
    They tell what was pressed, each request with its answer and time, the settings, how playing goes every ten seconds, and memory and frames
    once a minute. No title, server, user, password or token is in them.
 

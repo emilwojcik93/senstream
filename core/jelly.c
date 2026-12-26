@@ -61,7 +61,7 @@ static void login_fail(const char *why) { os_log("[login] failed: %s", why); str
 int jelly_server(server *s) { int ok = server_parse(s, g_set.address); s->check = g_set.check; return ok; }
 const char *jelly_auth(char *out, int cap)
 {
-  int n = fmt(out, cap, "Authorization: MediaBrowser Client=\"SensusJellyfin\", Device=\"Volvo\", DeviceId=\"%s\", Version=\"" APP_VERSION "\"", g_set.device);
+  int n = fmt(out, cap, "Authorization: MediaBrowser Client=\"Senstream\", Device=\"Volvo\", DeviceId=\"%s\", Version=\"" APP_VERSION "\"", g_set.device);
   if (g_set.token[0]) n += fmt(out + n, cap - n, ", Token=\"%s\"", g_set.token);
   fmt(out + n, cap - n, "\r\n");
   return out;

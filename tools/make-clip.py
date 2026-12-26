@@ -4,7 +4,7 @@
     python tools/make-clip.py <folder>                   the two test clips, a flash and a beep every second
     python tools/make-clip.py <folder> <film> [seconds]  a film of your own, or its first seconds
 
-Copy the *.ts files to a folder "Jellyfin" on a USB stick."""
+Copy the *.ts files to a folder "Senstream" on a USB stick."""
 import os
 import subprocess
 import sys

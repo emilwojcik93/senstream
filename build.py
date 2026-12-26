@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build SensusJellyfin for the Sensus head unit.
+"""Build Senstream for the Sensus head unit.
 
   python build.py package    build/pkg: the app folder as it sits on the unit
   python build.py car <XX>   the same, then build/car: a VBF for a USB stick; XX = version letters, higher every time
@@ -72,6 +72,8 @@ def car(letters):
     shutil.rmtree(out, ignore_errors=True)
     subprocess.check_call([sys.executable, os.path.join(HERE, "tools", "deploy-vbf.py"), "pack", pkg, out, "--lzss", lzss,
                            "--sw-version", letters, "--app-version", CONF["VersionName"]])
+    made, = glob.glob(os.path.join(out, "*.vbf"))         # deploy-vbf.py keeps eight letters of the name
+    os.rename(made, os.path.join(out, "%s_v%s.vbf" % (CONF["ApplicationName"], CONF["VersionName"])))
 
 
 if __name__ == "__main__":

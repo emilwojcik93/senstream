@@ -20,7 +20,7 @@ static ui_player pl;
 static int player_open, settings_open, typing_login, other_server;
 static u32 touched;                                    /* the controls over a film stay for a while after a touch */
 
-static const char UNOFFICIAL[] = "Unofficial app. Not made or endorsed by the Jellyfin team.";
+static const char UNOFFICIAL[] = "Unofficial Jellyfin client. Not made or endorsed by the Jellyfin team.";
 
 /* ---- what can be pressed ---- */
 enum { H_NONE, H_FULL, H_BACK, H_SETTINGS, H_CARD, H_ALL, H_AGAIN, H_PLAY, H_PLAY_START, H_KEY, H_FIELD, H_CHECK, H_CONNECT, H_LOGIN, H_USE_PASSWORD, H_USE_CODE, H_OTHER,
@@ -459,7 +459,7 @@ static void show_settings(float top, float bottom)
   y += 24;
   button(H_LOGOUT, 0, px + EDGE, y, 220, 60, "Sign Out", 0); button(H_CLIP, 0, px + EDGE + 240, y, 300, 60, "Test clip from USB", 0);
   y += 90;
-  d_text(SMALL, px + EDGE, y + 10, "Jellyfin for Sensus " APP_VERSION, 400, FAINT, 1);
+  d_text(SMALL, px + EDGE, y + 10, "Senstream " APP_VERSION, 400, FAINT, 1);
   d_text(SMALL, px + EDGE, y + 38, UNOFFICIAL, pw - 2 * EDGE, FAINT, 1);
   most = y + 68 - start - (bottom - top);
 }
@@ -509,7 +509,7 @@ static void set_up(void)
   int state = login_state;
   clip_to(px, py, pw, ph);
   if (tile) {
-    centred(BIG, cx, py + 120, "Jellyfin", w, INK, 1);
+    centred(BIG, cx, py + 120, "Senstream", w, INK, 1);
     centred(NORMAL, cx, py + 170, "Open in full screen to set up.", w, DIM, 1);
     button(H_FULL, 0, cx - 130, py + 215, 260, 64, "Full screen", 1);
     return;
@@ -663,7 +663,7 @@ int ui_frame(u32 ticks, rect *film)
     page *p = depth ? stack[depth - 1] : 0;
     if (settings_open) show_settings(py + (tile ? 60 : 76), bottom);
     else if (p) show_page(p, py + (tile ? 60 : 76), bottom);
-    header(settings_open ? "Settings" : p && depth > 1 && p->fill == FILL_GRID ? p->about.name : depth > 1 ? "" : "Jellyfin", settings_open || depth > 1);
+    header(settings_open ? "Settings" : p && depth > 1 && p->fill == FILL_GRID ? p->about.name : depth > 1 ? "" : "Senstream", settings_open || depth > 1);
   }
   os_unlock(LOCK_UI);
   return 1;

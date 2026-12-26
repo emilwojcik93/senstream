@@ -1,4 +1,4 @@
-/* player.c - plays what the pages ask for: a film or a song from Jellyfin, or a test clip from a USB stick, \UH*\Jellyfin\*.ts.
+/* player.c - plays what the pages ask for: a film or a song from Jellyfin, or a test clip from a USB stick, \UH*\Senstream\*.ts.
  *
  *   [fetch thread]: server or file -> 4 MB, which a car needs: there are tunnels
  *   [reader thread]: -> ts.c -> video.c
@@ -291,7 +291,7 @@ static DWORD reader(void *unused)
     else { cur = list[list_at]; cur_from = list_from; }
     os_unlock(LOCK_PLAY);
     path[0] = 0;
-    if (clip_mode && !find_clip(clip_number)) { text = "No test clip found. Put .ts files in a folder called Jellyfin on a USB stick, then press play."; player_state = PLAYER_IDLE; continue; }
+    if (clip_mode && !find_clip(clip_number)) { text = "No test clip found. Put .ts files in a folder called Senstream on a USB stick, then press play."; player_state = PLAYER_IDLE; continue; }
     u32 from = cur_from;
     static const char *const TYPES[] = { "film", "series", "season", "episode", "album", "artist", "song", "folder", "other" };
     LOG("[player] play: %s, from %u ms of %u, number %d of %d, try %d", clip_mode ? "test clip" : TYPES[cur.type], cur_from, cur.length, clip_mode ? 1 : list_at + 1, clip_mode ? 1 : list_count, tries + 1);

@@ -98,7 +98,7 @@ def finger(kind, x, y):
 QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
 app = QGuiApplication(sys.argv[:1])
 view = QQuickView()
-view.setTitle("Jellyfin - preview")
+view.setTitle("Senstream - preview")
 view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
 view.setSource(QUrl.fromLocalFile(os.path.join(HERE, "qml", "main.qml")))
 if view.errors(): sys.exit("\n".join(e.toString() for e in view.errors()))

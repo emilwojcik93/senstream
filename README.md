@@ -10,6 +10,7 @@ for help with it.
 - Rows for Continue Watching, Next Up, Movies, TV, Music and whatever other libraries there are; "See all" opens a library.
 - A film or an episode opens its page first: title, description, Resume and From the start. Nothing plays before you press.
 - Its page shows Audio and Subtitles when the film has more than one sound or any subtitles; the languages in the settings are picked at first.
+- Mark played on that page, and press again to undo.
 - Playing with -10 s, +30 s, a bar to pull, and the next episode by itself. Albums play on when you leave the app or drive.
 - Search for films, shows, episodes, albums, artists and songs, in full screen.
 - Login with Quick Connect or a password. It is kept until you log out. Up to four people can stay signed in; the name at the top switches.

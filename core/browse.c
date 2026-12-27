@@ -25,7 +25,7 @@ static const char UNOFFICIAL[] = "Unofficial Jellyfin client. Not made or endors
 /* ---- what can be pressed ---- */
 enum { H_NONE, H_FULL, H_BACK, H_SETTINGS, H_CARD, H_ALL, H_AGAIN, H_PLAY, H_PLAY_START, H_KEY, H_FIELD, H_CHECK, H_CONNECT, H_LOGIN, H_USE_PASSWORD, H_USE_CODE, H_OTHER,
   H_SET, H_LESS, H_MORE, H_LOGOUT, H_CLIP, H_TOGGLE, H_LATER, H_EARLIER, H_BAR, H_NEXT, H_OPEN_PLAYER, H_STOP, H_SEARCH, H_FIND,
-  H_USERS, H_USER, H_ADD_USER, H_CANCEL_ADD, H_TRACK, H_NOTHING };
+  H_USERS, H_USER, H_ADD_USER, H_CANCEL_ADD, H_TRACK, H_PLAYED, H_NOTHING };
 typedef struct { short id; int a, b; float x, y, w, h; } spot;
 static spot spots[260];
 static int spot_count;
@@ -159,7 +159,7 @@ static const char *const PRESSED[H_NOTHING + 1] = { [H_FULL] = "full screen", [H
   [H_PLAY] = "play", [H_PLAY_START] = "from the start", [H_CHECK] = "validate certificate", [H_CONNECT] = "connect", [H_LOGIN] = "log in",
   [H_USE_PASSWORD] = "use a password", [H_USE_CODE] = "use a code", [H_OTHER] = "other server", [H_SET] = "a setting", [H_LESS] = "a setting, less", [H_MORE] = "a setting, more", [H_LOGOUT] = "log out",
   [H_CLIP] = "test clip", [H_TOGGLE] = "play or pause", [H_LATER] = "+30 s", [H_EARLIER] = "-10 s", [H_NEXT] = "next", [H_OPEN_PLAYER] = "open the player", [H_STOP] = "stop",
-  [H_SEARCH] = "search", [H_FIND] = "search for it", [H_USERS] = "users", [H_USER] = "another user", [H_ADD_USER] = "add user", [H_CANCEL_ADD] = "cancel adding", [H_TRACK] = "a track" };
+  [H_SEARCH] = "search", [H_FIND] = "search for it", [H_USERS] = "users", [H_USER] = "another user", [H_ADD_USER] = "add user", [H_CANCEL_ADD] = "cancel adding", [H_TRACK] = "a track", [H_PLAYED] = "played" };
 static int act(const spot *s)
 {
   if (s->id > 0 && s->id <= H_NOTHING && PRESSED[s->id]) os_log("[ui] pressed: %s (%d, %d), %d pages deep%s", PRESSED[s->id], s->a, s->b, depth, player_open ? ", in the player" : settings_open ? ", in the settings" : users_open ? ", in the users" : "");
@@ -185,6 +185,16 @@ static int act(const spot *s)
   case H_TRACK:                                        /* the next one; subtitles go round through none */
     if (p && s->a == 0 && p->sound_count) p->sound_at = (p->sound_at + 1) % p->sound_count;
     if (p && s->a == 1 && p->sub_count) p->sub_at = p->sub_at + 1 >= p->sub_count ? -1 : p->sub_at + 1;
+    break;
+  case H_PLAYED:                                       /* shown at once; the server forgets where it was seen to, either way */
+    if (p && p->loaded) {
+      p->about.played = !p->about.played; p->about.at = 0; jelly_played(&p->about);
+      for (int d = 0; d < depth - 1; d++)               /* its card on the pages under it, too */
+        for (int k = 0; k < stack[d]->rows; k++)
+          for (int i = 0; i < stack[d]->r[k].count; i++)
+            if (str_eq(stack[d]->r[k].items[i].id, p->about.id)) { stack[d]->r[k].items[i].played = p->about.played; stack[d]->r[k].items[i].at = 0; }
+      if (!home_next && login_state == LOGIN_IN) home_next = new_page(FILL_HOME, 0);      /* Continue Watching and Next Up change */
+    }
     break;
   case H_KEY: type(s->a); break;
   case H_FIELD: field = s->a; if (field == 3) shift = signs = 0; break;
@@ -386,6 +396,7 @@ static float about(page *p, float y)                   /* what is at the top of 
   float by = y + h - 60;
   if (by < ty + 20) by = ty + 20;
   if (wide) { by = y + h + 28; tx = x; }               /* under the picture: there is no room beside it */
+  float bx = tx, ex;
   if (i->at) {
     static const char again[] = "Play from beginning";
     clock_text(l, sizeof l, i->at); fmt(t, sizeof t, "Resume from %s", l);
@@ -393,7 +404,14 @@ static float about(page *p, float y)                   /* what is at the top of 
     button(H_PLAY, 0, tx, by, a, 60, t, 1);
     if (tx + a + 12 + b > px + pw - EDGE) { tx -= a + 12; by += 72; }      /* no room beside it: under it */
     button(H_PLAY_START, 0, tx + a + 12, by, b, 60, again, 0);
-  } else button(H_PLAY, 0, tx, by, 200, 60, "Play", 1);
+    ex = tx + a + 12 + b;
+  } else { button(H_PLAY, 0, tx, by, 200, 60, "Play", 1); ex = tx + 200; }
+  if (p->loaded) {
+    const char *s = i->played ? "Played" : "Mark played";
+    float c = d_width(NORMAL, s) + 40;
+    if (ex + 12 + c > px + pw - EDGE) { ex = bx - 12; by += 72; }
+    button(H_PLAYED, 0, ex + 12, by, c, 60, s, i->played);
+  }
   y = by + 60 + 30;
   if (p->loaded && (p->sound_count > 1 || p->sub_count)) {      /* only when there is something to pick */
     static const char *const NAME[2] = { "Audio", "Subtitles" };

@@ -230,6 +230,10 @@ if "JELLY" in os.environ:
     time.sleep(1.5); again = page(0); check("a film stopped halfway is under Continue Watching, at its place", again.r[0].title == b"Continue Watching" and any(again.r[0].items[i].id == long_.id and abs(again.r[0].items[i].at - 75000) < 1500 for i in range(again.r[0].count)), [again.r[i].title for i in range(again.rows)])
     lib.jelly_report(2, C.byref(long_), b"t10", 20000, 0, lib.jelly_who() - 1); time.sleep(1.5); again = page(0)
     check("a report made under the login before is not sent", any(again.r[0].items[i].id == long_.id and abs(again.r[0].items[i].at - 75000) < 1500 for i in range(again.r[0].count)))
+    print("---- played")
+    tunnel = Item.from_buffer_copy(next(g.r[0].items[i] for i in range(8) if g.r[0].items[i].name.startswith(b"The Long Tunnel"))); was = page(4, tunnel).about.played
+    tunnel.played = 1; lib.jelly_played(C.byref(tunnel)); time.sleep(1); check("marked played, the server says so too", page(4, tunnel).about.played == 1 and not was)
+    tunnel.played = 0; lib.jelly_played(C.byref(tunnel)); time.sleep(1); check("and not played again", page(4, tunnel).about.played == 0)
     print("---- logging out")
     lib.jelly_logout(); check("the login is gone from the disk too", until(lambda: state() == 0) and tok.decode() not in open(TMP + "/settings.txt").read())
     try: api("GET", "/Users/Me", token=tok.decode()); gone = False

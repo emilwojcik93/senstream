@@ -7,7 +7,7 @@ for help with it.
 
 ## What it does
 
-- Rows for Continue Watching, Next Up, Movies, TV, Music and whatever other libraries there are; "See all" opens a library.
+- Rows for Continue Watching, Next Up, Movies, TV, Music and whatever other libraries there are; "See all" opens a library. What you starred in Jellyfin comes last, in Favorites and Favorite Music.
 - A film or an episode opens its page first: title, description, Resume and From the start. Nothing plays before you press.
 - Its page shows Audio and Subtitles when the film has more than one sound or any subtitles; the languages in the settings are picked at first.
 - Mark played on that page, and press again to undo.

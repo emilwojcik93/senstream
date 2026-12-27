@@ -68,6 +68,8 @@ static void pour(const u8 *p, u32 k)
     p += m; k -= m;
   }
 }
+static const char NO_SUBS[] = "The server could not add the subtitles, so they are off.";
+static volatile u32 no_subs_at;                        /* when it was said: it goes after a while, it is over the film */
 static int fetch_film(http *h)                         /* gives pipe_end */
 {
   static u8 piece[16384];
@@ -77,6 +79,14 @@ static int fetch_film(http *h)                         /* gives pipe_end */
   if (!jelly_login(&s, auth, sizeof auth)) return 2;
   if (!jelly_stream(h, &cur, cur_from, session, where, sizeof where)) { str_copy(trouble, sizeof trouble, http_error(h)); return 2; }
   int status = http_ask(h, &s, "GET", where, auth, 0), r;
+  if (status == 500 && cur.pick_subs >= 0 && str_find(where, "subtitleStreamIndex=") >= 0) {      /* its ffmpeg may not draw subtitles (no libass): without them, then */
+    LOG("[player] the server cannot give it with subtitles drawn in; without them");
+    http_close(h);
+    cur.pick_subs = -1;
+    os_lock(LOCK_PLAY); if (str_eq(list[list_at].id, cur.id)) list[list_at].pick_subs = -1; os_unlock(LOCK_PLAY);      /* a seek or a new try does not ask again */
+    no_subs_at = GetTickCount(); text = NO_SUBS;
+    return fetch_film(h);
+  }
   if (status != 200) {
     if (status < 0) str_copy(trouble, sizeof trouble, http_error(h)); else fmt(trouble, sizeof trouble, "The server returned an error (%d).", status);
     LOG("[player] the stream does not come: %d", status);
@@ -128,7 +138,7 @@ static void ready_yet(int stuck)
   if (!(pictures && sound) && !whole && !(stuck && t >= 8000)) return;
   LOG("[player] begins after %u ms: %d pictures and %u ms of sound are ready, %u kB behind them", t, video_ready(), sound_waiting(), (pipe_in - pipe_out) >> 10);
   if (!have_audio) to_silence("there is no sound in it"); else if (!silent) sound_play(1);
-  text = "";
+  if (text != NO_SUBS) text = "";                      /* that one stays its while */
   base_tick = GetTickCount();
   player_state = PLAYER_PLAYING;
   if (!started) { started = 1; tell_server(REPORT_START); }
@@ -379,6 +389,7 @@ void player_hidden(void) { if (film()) player_stop(); }      /* music goes on; t
 void player_beat(void)
 {
   static const char *said = "";
+  if (text == NO_SUBS && GetTickCount() - no_subs_at > 8000) text = "";
   if (text != said) { said = text; if (said[0]) LOG("[player] the screen says: %s", said); }
   static u32 dry;
   if (held_back() && player_state != PLAYER_IDLE && !halt) { player_stop(); text = PARKED; }

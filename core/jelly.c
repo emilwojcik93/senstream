@@ -257,6 +257,7 @@ static int fill_album(http *h, page *p)
   keep_row(p, r);
   return 1;
 }
+static int find_stream(jv streams, const char *type, int lang);
 static int fill_movie(http *h, page *p)
 {
   char path[120];
@@ -265,10 +266,36 @@ static int fill_movie(http *h, page *p)
   if (!t) return 0;
   jv o = json((char *)t, (u32)strlen((char *)t));
   static char text[900];                               /* the worker's */
+  static page tracks;                                  /* only its tracks */
   item now;
   json_str(json_key(o, "Overview"), text, sizeof text);
   read_item(&now, o);
-  os_lock(LOCK_UI); memcpy(p->text, text, sizeof text); p->about = now; os_unlock(LOCK_UI);
+  jv streams = json_key(o, "MediaStreams"), it = { 0, 0 }, source = { 0, 0 };
+  int sound_lang = g_set.sound_lang ? find_stream(streams, "Audio", g_set.sound_lang) : -1, sub_lang = g_set.sub_lang ? find_stream(streams, "Subtitle", g_set.sub_lang) : -1;
+  if (sound_lang < 0 && json_next(json_key(o, "MediaSources"), &source)) sound_lang = json_int(json_key(source, "DefaultAudioStreamIndex"), -1);      /* the one the server plays when none is asked for */
+  tracks.sound_count = tracks.sub_count = 0; tracks.sound_at = 0; tracks.sub_at = -1;
+  while (json_next(streams, &it)) {                    /* what the settings ask for is picked at first, as playing without a pick would */
+    char t[16];
+    int index = json_int(json_key(it, "Index"), -1), sound;
+    json_str(json_key(it, "Type"), t, sizeof t);
+    if (index < 0 || !((sound = str_eq(t, "Audio")) || str_eq(t, "Subtitle"))) continue;
+    int *count = sound ? &tracks.sound_count : &tracks.sub_count, want = sound ? sound_lang : sub_lang;
+    int slot = *count < 8 ? (*count)++ : index == want ? 7 : -1;      /* full: the wanted one still gets the last place */
+    if (slot < 0) continue;
+    if (sound) { tracks.sounds[slot].index = index; json_str(json_key(it, "DisplayTitle"), tracks.sounds[slot].name, sizeof tracks.sounds[0].name); if (index == want) tracks.sound_at = slot; }
+    else { tracks.subs[slot].index = index; json_str(json_key(it, "DisplayTitle"), tracks.subs[slot].name, sizeof tracks.subs[0].name); if (index == want) tracks.sub_at = slot; }
+  }
+  os_lock(LOCK_UI);
+  memcpy(p->text, text, sizeof text); p->about = now;
+  if (p->loaded) {                                     /* filled again after playing: what was picked stays, each where it still is */
+    int was_sound = p->sound_count ? p->sounds[p->sound_at].index : -1, was_sub = p->sub_at < 0 ? -1 : p->subs[p->sub_at].index;
+    for (int k = 0; k < tracks.sound_count; k++) if (tracks.sounds[k].index == was_sound) tracks.sound_at = k;
+    if (p->sub_count && was_sub < 0) tracks.sub_at = -1;      /* Off stays off */
+    for (int k = 0; k < tracks.sub_count; k++) if (tracks.subs[k].index == was_sub) tracks.sub_at = k;
+  }
+  memcpy(p->sounds, tracks.sounds, sizeof tracks.sounds); memcpy(p->subs, tracks.subs, sizeof tracks.subs);
+  p->sound_count = tracks.sound_count; p->sub_count = tracks.sub_count; p->sound_at = tracks.sound_at; p->sub_at = tracks.sub_at;
+  os_unlock(LOCK_UI);
   os_free(t);
   return 1;
 }
@@ -547,15 +574,19 @@ int jelly_stream(http *h, const item *i, u32 from, const char *session, char *pa
   n = fmt(path, cap, "/Videos/%s/stream.ts?static=false&mediaSourceId=%s&deviceId=%s&playSessionId=%s&videoCodec=h264&audioCodec=mp3&maxWidth=%d&maxHeight=832&videoBitRate=%d"
           "&audioBitRate=128000&audioSampleRate=48000&maxAudioChannels=2&transcodingMaxAudioChannels=2&profile=main&level=31&maxFramerate=30&startTimeTicks=%s"
           "&allowVideoStreamCopy=false&allowAudioStreamCopy=false&context=Streaming", i->id, i->id, g_set.device, session, widths[g_set.quality], rates[g_set.quality], ticks);
-  if (!g_set.sound_lang && !g_set.sub_lang) return 1;
-  char ask_for[100];
-  fmt(ask_for, sizeof ask_for, "/Items/%s?fields=MediaStreams", i->id);
-  u8 *t = ask(h, "GET", ask_for, 0, 0);
-  if (!t) return 0;
-  jv streams = json_key(json((char *)t, (u32)strlen((char *)t)), "MediaStreams");
-  int sound = g_set.sound_lang ? find_stream(streams, "Audio", g_set.sound_lang) : -1, sub = g_set.sub_lang ? find_stream(streams, "Subtitle", g_set.sub_lang) : -1;
-  os_free(t);
-  os_log("[jelly] stream of the wanted language: sound %d, subtitles %d", sound, sub);
+  int sound = i->pick_sound > 0 ? i->pick_sound - 1 : -1, sub = i->pick_subs > 0 ? i->pick_subs - 1 : -1;
+  int by_lang = (!i->pick_sound && g_set.sound_lang) || (!i->pick_subs && g_set.sub_lang);
+  if (by_lang) {                                       /* the film's streams, for the language of the settings */
+    char ask_for[100];
+    fmt(ask_for, sizeof ask_for, "/Items/%s?fields=MediaStreams", i->id);
+    u8 *t = ask(h, "GET", ask_for, 0, 0);
+    if (!t) return 0;
+    jv streams = json_key(json((char *)t, (u32)strlen((char *)t)), "MediaStreams");
+    if (!i->pick_sound && g_set.sound_lang) sound = find_stream(streams, "Audio", g_set.sound_lang);
+    if (!i->pick_subs && g_set.sub_lang) sub = find_stream(streams, "Subtitle", g_set.sub_lang);
+    os_free(t);
+  }
+  os_log("[jelly] streams: sound %d, subtitles %d (picked: %d, %d)", sound, sub, i->pick_sound, i->pick_subs);
   if (sound >= 0) n += fmt(path + n, cap - n, "&audioStreamIndex=%d", sound);
   if (sub >= 0) n += fmt(path + n, cap - n, "&subtitleStreamIndex=%d&subtitleMethod=Encode", sub);
   return 1;

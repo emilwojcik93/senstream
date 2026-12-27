@@ -161,6 +161,23 @@ static void story(const char *server_, const char *name, const char *pass)
   tap(H_LOGOUT, -1, -1); until(settled, 20000); until(filled, 20000); run_ms(250);
   check("signing out leads to the one still signed in", login_state == LOGIN_IN && str_eq(g_set.name, name) && !g_other_count && top()->rows > 0 && !top()->error[0]);
   file = (char *)os_load("settings.txt", &n); check("and the other is gone from the settings", file && !strstr(file, "passenger")); os_free(file);
+  /* a film's tracks */
+  while (depth > 1) { tap(H_BACK, -1, -1); run_ms(250); } until(filled, 20000); run_ms(300);
+  for (int i = 0; i < 4; i++) swipe(400, 400, 400, 900); run_ms(2500);
+  int mv = -1; for (int i = 0; i < top()->rows; i++) if (str_eq(top()->r[i].title, "Movies")) mv = i;
+  tap(H_ALL, mv, 0); until(filled, 20000); run_ms(250);
+  int eagle = -1; for (int i = 0; i < top()->r[0].count; i++) if (str_find(top()->r[0].items[i].name, "rnens Dal") >= 0) eagle = i;
+  tap(H_CARD, 0, eagle); until(filled, 20000); run_ms(250);
+  check("a film with two languages shows Audio and Subtitles", top()->fill == FILL_MOVIE && find_spot(H_TRACK, 0, -1) && find_spot(H_TRACK, 1, -1) && top()->sound_count == 2 && top()->sub_count == 2);
+  check("the file's default sound is picked at first, and no subtitles", top()->sound_at == 1 && top()->sub_at == -1);
+  tap(H_TRACK, 0, -1); tap(H_TRACK, 1, -1); tap(H_TRACK, 1, -1); check("a press goes to the next one", top()->sound_at == 0 && top()->sub_at == 1);
+  tap(H_TRACK, 1, -1); check("subtitles go round through Off", top()->sub_at == -1); tap(H_TRACK, 1, -1); tap(H_TRACK, 1, -1);
+  int s1 = started; tap(find_spot(H_PLAY_START, -1, -1) ? H_PLAY_START : H_PLAY, -1, -1);
+  check("play takes them along", started == s1 + 1 && ui_queue[0].pick_sound == top()->sounds[0].index + 1 && ui_queue[0].pick_subs == top()->subs[1].index + 1);
+  tap(H_BACK, -1, -1); run_ms(300); until(filled, 20000); run_ms(300); check("and they stay picked after playing", top()->sound_at == 0 && top()->sub_at == 1);
+  tap(H_BACK, -1, -1); run_ms(250); tap(H_CARD, 0, eagle == 0 ? 1 : 0); until(filled, 20000); run_ms(250);
+  check("a film with one sound and no subtitles shows neither", top()->fill == FILL_MOVIE && !find_spot(H_TRACK, -1, -1));
+  while (depth > 1) { tap(H_BACK, -1, -1); run_ms(250); }
   /* the login ends on the server */
   str_copy(g_set.token, sizeof g_set.token, "0123456789abcdef0123456789abcdef"); if (depth > 1) tap(H_BACK, -1, -1); run_ms(100); int f = -1; for (int i = 0; i < top()->rows; i++) if (str_eq(top()->r[i].title, "Movies")) f = i;
   for (int i = 0; i < 4; i++) swipe(400, 400, 400, 900); run_ms(2500); tap(H_ALL, f, 0); until(refused, 20000); run_ms(200); check("a login that the server has ended leads back to the setup, in words", login_state == LOGIN_FAILED && !depth && find_spot(H_CONNECT, -1, -1) && str_find(login_text, "sign in again") >= 0);

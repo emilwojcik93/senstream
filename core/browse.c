@@ -131,16 +131,19 @@ static int start_picked(const page *p, u32 from)       /* a film's page: with th
 }
 static int open_item(const item *i, const row *r, int index)
 {
-  if (i->type == T_SONG && r && r->shape == SHAPE_LIST) {
-    ui_count = r->count < QUEUE_MOST ? r->count : QUEUE_MOST;
-    if (index >= ui_count) index = 0;
-    memcpy(ui_queue, r->items, (size_t)ui_count * sizeof *ui_queue);
-    ui_at = index; ui_from = 0; player_open = 1; touched = now;
+  if (i->type == T_SONG && r && r->shape == SHAPE_LIST) {      /* the songs of the list from here on; a playlist may have films in it too */
+    ui_count = 0; ui_at = 0;
+    for (int k = 0; k < r->count && ui_count < QUEUE_MOST; k++) {
+      if (r->items[k].type != T_SONG) continue;
+      if (k == index) ui_at = ui_count;
+      ui_queue[ui_count++] = r->items[k];
+    }
+    ui_from = 0; player_open = 1; touched = now;
     return UI_START;
   }
   if (i->type == T_SERIES) open_page(FILL_SERIES, i);
   else if (i->type == T_SEASON && i->series[0]) { item s = *i; str_copy(s.id, sizeof s.id, i->series); s.type = T_SERIES; open_page(FILL_SERIES, &s); }
-  else if (i->type == T_ALBUM) open_page(FILL_ALBUM, i);
+  else if (i->type == T_ALBUM || i->type == T_PLAYLIST) open_page(FILL_ALBUM, i);
   else if (i->type == T_MOVIE || i->playable == 1) open_page(FILL_MOVIE, i);      /* what it is about, and where to begin: nothing plays by itself */
   else if (i->playable) return start_one(i, i->at);
   else open_page(FILL_GRID, i);
@@ -441,9 +444,12 @@ static float list_row(page *p, int k, float y)
   float q = hot(H_CARD, 0, k, x, y, w, 68);
   char t[20];
   if (q > 0) d_box(x - 8, y + 2, w + 16, 64, 10, CARD, q);
-  fmt(t, sizeof t, "%d", i->number ? i->number : k + 1);
+  fmt(t, sizeof t, "%d", i->number && p->about.type != T_PLAYLIST ? i->number : k + 1);
   d_text(SMALL, x + 4, y + 42, t, 40, FAINT, 1);
-  d_text(NORMAL, x + 52, y + 43, i->name, w - 150, on ? BLUE : INK, 1);
+  if (p->about.type == T_PLAYLIST && i->sub[0]) {      /* songs of many: who it is by, too */
+    d_text(NORMAL, x + 52, y + 32, i->name, w - 150, on ? BLUE : INK, 1);
+    d_text(SMALL, x + 52, y + 57, i->sub, w - 150, DIM, 1);
+  } else d_text(NORMAL, x + 52, y + 43, i->name, w - 150, on ? BLUE : INK, 1);
   clock_text(t, sizeof t, i->length);
   d_text(SMALL, x + w - 4 - d_width(SMALL, t), y + 42, t, 90, DIM, 1);
   d_box(x, y + 67, w, 1, 0, LIFT, 0.7f);

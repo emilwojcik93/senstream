@@ -13,6 +13,7 @@ for help with it.
 - Search for films, shows, episodes, albums, artists and songs, in full screen.
 - Login with Quick Connect or a password. It is kept until you log out. Up to four people can stay signed in; the name at the top switches.
 - Settings: video quality, sound language, subtitles (drawn into the picture by the server), next episode, video delay, Validate certificate.
+- Films only play while parked. A setting allows them while driving too; it is marked dangerous, is written to the log, and is off again at every start.
 - A button for the full screen in the small place on the home screen, both while browsing and over a film.
 
 All of it passes in the emulator against a real Jellyfin 12.4. **None of it has run in a car yet.** Live TV and books are left out.

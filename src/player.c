@@ -260,7 +260,7 @@ static int play(void)
   sound_play(0);
   video_stop();
   while (__atomic_load_n(&fetching, __ATOMIC_ACQUIRE)) Sleep(10);
-  if (started && went != WENT_ENDED) cur_from = at;    /* to go on from there */
+  if (started && went != WENT_ENDED) { cur_from = at; started = 0; }      /* to go on from there. The stream's own time is in it now, and counts no more */
   return went;
 }
 
@@ -353,6 +353,16 @@ void player_play(const item *items, int count, int at, u32 from)
 void player_clip(void) { os_lock(LOCK_PLAY); clip_mode = 1; go(); os_unlock(LOCK_PLAY); }
 void player_seek(u32 ms) { os_lock(LOCK_PLAY); if (!clip_mode && list_count) { list_from = ms; go(); } os_unlock(LOCK_PLAY); }
 void player_next(void) { os_lock(LOCK_PLAY); if (!clip_mode && list_at + 1 < list_count) { list_at++; list_from = 0; go(); } os_unlock(LOCK_PLAY); }
+void player_prev(void)
+{
+  os_lock(LOCK_PLAY);
+  if (!clip_mode && list_count) {
+    u32 at = started && !begin && str_eq(cur.id, list[list_at].id) ? film_ms() : list_from;
+    if (at <= 5000 && list_at) list_at--;
+    list_from = 0; go();
+  }
+  os_unlock(LOCK_PLAY);
+}
 
 void player_toggle(void)
 {
@@ -384,6 +394,7 @@ void player_stop(void)
   text = "";
   os_unlock(LOCK_PLAY);
 }
+int player_stopping(void) { return halt && !begin && player_state != PLAYER_IDLE; }
 void player_hidden(void) { if (film()) player_stop(); }      /* music goes on; the decoder is the car's too and is not kept while nobody looks */
 
 void player_beat(void)

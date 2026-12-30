@@ -9,6 +9,8 @@ Senstream is under the GPL 3.0 (`LICENSE`), as it contains parts of Android Auto
 | `src/camera.c` | after `src/wheel.c` and `src/graph30.c` of Android Auto+ (aaayd) | GPL 3.0 |
 | `src/dim.c` | after `view/dim.c` of aaayd's [Plex app](https://github.com/aaayd/SPAppstore-Repo/blob/main/sources/Plex-1.0.0.zip), which has it from Android Auto+ | GPL 3.0 |
 | `ihu/openihu/` | [OpenIHU](https://github.com/x119/OpenIHU) (X119) | MIT, see `ihu/openihu/LICENSE` |
+| `src/own.*`, `h264/`, `ihu/thread.*`, parts of `src/video.c` | aaayd's Plex app for the Sensus, which has them from Android Auto+ | GPL 3.0 |
+| `third_party/ffmpeg/` | the H.264 decoder of [FFmpeg](https://ffmpeg.org) 7.1.6, unmodified files | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
 | `third_party/minimp3/` | [minimp3](https://github.com/lieff/minimp3) (lieff), unmodified | CC0 1.0 |
 | `third_party/bearssl/` | [BearSSL](https://www.bearssl.org/) (Thomas Pornin), as Android Auto+ has it | MIT, see `third_party/bearssl/LICENSE.txt` |
 | `third_party/stb/` | [stb_image](https://github.com/nothings/stb) (Sean Barrett), unmodified | public domain or MIT |

@@ -5,8 +5,13 @@
  *      covers the screen (half a second before the camera), 2 to 4, nothing does. After the camera a 3.0 often has no word at all.
  *      The calls to a program lie in a named memory that keeps the last one until the next. We only read it.
  *   2. The display has another mode while the camera is up. On the 3.2 it was back up to 5 s before the camera had gone, when driving forward
- *      after R; the 4 came just then. So the word is waited for, and the mode alone counts only after half a minute, or if no word began it. */
+ *      after R; the 4 came just then. So the word is waited for, and the mode alone counts only after half a minute, or if no word began it.
+ *
+ * On a unit with a video plane, an IHU 3.0, only the mode is looked at, and only the camera's own counts. A film on the plane gives the display
+ * another mode by itself, and so does Android Auto+ when it runs beside this app. A word can come there without anything after it, for the
+ * parking sensors. The picture steps aside at the word all the same: carword.c and graph30.c do that. */
 #include "unit.h"
+#include "graph30.h"
 #include "../core/jelly.h"
 #define PROGRAMS 40
 #define SCREEN_CALL 0x00210000u                        /* service 0x21, Android Auto, function 0 */
@@ -55,6 +60,7 @@ static int display_mode(void)                          /* -1: it cannot be read 
   static void (*end)(void *);
   static int (*get)(void *);
   static wchar_t w[320];
+  if (jelly_plane) return graph30_camera();            /* 0 is the mode without it */
   if (known < 0) return -1;
   if (!known) {
     known = -1;
@@ -95,6 +101,7 @@ static DWORD camera_thread(void *unused)
   for (;;) {
     u32 t = GetTickCount();
     int busy = player_state != PLAYER_IDLE;
+    if (jelly_plane) { can = 0; home = 0; sure = 1; }
     if (can && t - checked >= 2000) {
       checked = t;
       if (!info) info = shared(L"UI_FUNCDB_SHAREDINFO_MEMORY", 0x88);

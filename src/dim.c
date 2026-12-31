@@ -52,6 +52,7 @@ static void look(playing *p)
   str_copy(p->title, sizeof p->title, i.name);
   if (i.type == T_SONG) { str_copy(p->artist, sizeof p->artist, i.sub); str_copy(p->album, sizeof p->album, i.of); }
   if (episode) str_copy(p->artist, sizeof p->artist, i.of);
+  if (jelly_plane) return;                             /* the driver display of an IHU 3.0 shows no picture */
   /* PNG: whether the car reads anything else is not known. An episode's own picture is a scene, its series has the poster */
   if (episode && i.series[0]) fmt(p->cover, sizeof p->cover, "/Items/%s/Images/Primary?maxWidth=200&maxHeight=200&format=Png", i.series);
   else if (i.art[0]) fmt(p->cover, sizeof p->cover, "/Items/%s/Images/Primary?maxWidth=200&maxHeight=200&format=Png&tag=%s", i.art, i.tag);

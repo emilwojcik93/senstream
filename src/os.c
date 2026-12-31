@@ -41,15 +41,16 @@ void os_thread(const char *name, void (*fn)(void *), void *arg)
   job *j = ihu_alloc(sizeof *j);
   if (!j) return;
   j->fn = fn; j->arg = arg;
-  thread_start(name, run, j, 256 * 1024, 251);
+  HANDLE h = thread_start(name, run, j, 256 * 1024, 251);
+  if (h) CloseHandle(h);                               /* the thread goes on; nothing waits for it, and each connection to a name makes one */
 }
 
-void os_random(u8 *p, u32 n)
+int os_random(u8 *p, u32 n)                            /* never numbers that could be guessed: then there are none */
 {
-  static u32 more;
-  if (CeGenRandom(n, p)) return;
+  if (CeGenRandom(n, p)) return 1;
   LOGE("[os] the unit has no random numbers to give");
-  for (u32 i = 0; i < n; i++) { more = more * 1103515245u + GetTickCount() + 12345; p[i] = (u8)(more >> 16); }
+  memset(p, 0, n);
+  return 0;
 }
 void os_date(u32 *days, u32 *secs)
 {

@@ -4,6 +4,7 @@
  * The same lines go to \HDD3\homebrew\logs\Senstream\view.log, the folder all apps share (applog.h). Any app can read that one and it
  * may be sent away, so nothing private belongs into a line: no title, server, user or token. */
 #include "unit.h"
+#include "../core/jelly.h"                           /* ident, APP_BUILD */
 #include "../ihu/thread.h"
 #include "../ihu/applog.h"
 
@@ -130,6 +131,7 @@ static LONG on_crash(void **info)
   static int count;
   static char t[900];
   const DWORD *r = info[0], *c = info[1];              /* EXCEPTION_RECORD; CONTEXT: flags, r0 to r12, sp, lr, pc, psr */
+  if (r[0] >> 16 == 0x8032u) return 0;                 /* the firewall's library throws and catches these itself: "is there already" */
   DWORD put;
   if (count++ > 5 || out == INVALID_HANDLE_VALUE) return 0;
   int n = fmt(t, sizeof t, "\r\nERROR [crash] code %x at %x, address %x %x\r\n", r[0], r[3], r[4] ? r[5] : 0, r[4] > 1 ? r[6] : 0);
@@ -195,7 +197,9 @@ void log_start(const wchar_t *program)
   if (handler) handler(1, on_crash);
   WORD t[8] = { 0 };
   GetLocalTime(t);
-  LOG("[log] run %d, %04d-%02d-%02d %02d:%02d:%02d by the unit's clock; the numbers in front are seconds since the unit started", last, t[0], t[1], t[3], t[4], t[5], t[6]);
+  /* the first line of a run: what runs, which run, which install */
+  LOG("[log] Senstream " APP_VERSION ", build " APP_BUILD ", run %d, id=%s", last, ident());
+  LOG("[log] %04d-%02d-%02d %02d:%02d:%02d by the unit's clock; the numbers in front are seconds since the unit started", t[0], t[1], t[3], t[4], t[5], t[6]);
 }
 void log_run(void) { wake = CreateEventW(0, 0, 0, 0); thread_start("log", log_thread, 0, 0, 251); }
 

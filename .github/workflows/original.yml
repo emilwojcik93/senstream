@@ -27,6 +27,6 @@ jobs:
           have=$(cat ci/original.txt)
           if [ -z "$new" ] || [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -n 1)" = "$have" ]; then exit 0; fi
           export TITLE="The original has a new release: $new"
-          found=$(gh issue list --repo "$GITHUB_REPOSITORY" --author app/github-actions --state all --limit 200 --json title --jq '[.[] | select(.title == env.TITLE)] | length')
+          found=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 500 --json author,title --jq '[.[] | select(.author.is_bot and (.author.login | endswith("github-actions"))) | select(.title == env.TITLE)] | length')
           [ "$found" = 0 ] || exit 0
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "This version is made from $have. Merge https://github.com/$ORIGINAL/releases/tag/$new by hand, then write $new in ci/original.txt."

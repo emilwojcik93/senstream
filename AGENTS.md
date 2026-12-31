@@ -53,5 +53,9 @@ paths of the code stay, but they are not tried here.
 
 ## Method
 
-- Make small changes. Add a test that fails without the change, and see it fail and pass.
-- Write documents in English with short sentences in active voice.
+- Make small steps, with one check for each. Write the test first where possible, see it fail, then see it pass.
+- Think first and state each assumption. Write the least code. Change only what is necessary.
+- For large work, give the parts to agents with roles (search, build, break, review). Two agents never write to the same files.
+- An agent that did not write the code reviews it.
+- Write all text in English in the style of ASD-STE100: short sentences, active voice, one term for one thing.
+- Use skills and MCP servers where they help.

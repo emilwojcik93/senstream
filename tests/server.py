@@ -5,8 +5,10 @@ silicon and x86_64 or arm64 Linux only. Needs ffmpeg.
     .venv/bin/python tests/server.py .venv/bin/python tests/run.py      runs the command with JELLY, JELLY_USER and JELLY_PASSWORD set
     .venv/bin/python tests/server.py                                    keeps it running until Ctrl+C, for tools/preview.py
 
-The download and the films stay in build/jellyfin for the next time. It can only be reached from this computer."""
+The download and the films stay in ${IHU_TOOLS:-~/.cache/ihu-build}/jellyfin for the next time; the server's log is build/jellyfin/server.log.
+The server can only be reached from this computer."""
 import colorsys
+import fcntl
 import hashlib
 import json
 import os
@@ -28,8 +30,10 @@ URL, SHA256 = {"darwin": ("https://repo.jellyfin.org/files/server/macos/stable/v
                "linux-x86_64": ("https://repo.jellyfin.org/files/server/linux/stable/v12.4/amd64/jellyfin_12.4-amd64.tar.xz", "29831bfda5699018d1d3058085c6b837fb31da34b5eab3c98259aa12da80375f"),
                }[sys.platform + ("-x86_64" if sys.platform == "linux" and platform.machine() == "x86_64" else "")]
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEEP = os.path.join(HERE, "build", "jellyfin")
-MEDIA = os.path.join(KEEP, "media")
+KEEP = os.path.join(os.environ.get("IHU_TOOLS") or os.path.expanduser("~/.cache/ihu-build"), "jellyfin")
+MEDIA_KIND = "3"                                         # raise it when the films change: a folder of its own is made then
+MEDIA = os.path.join(KEEP, "media-" + MEDIA_KIND)
+LOGS = os.path.join(HERE, "build", "jellyfin")
 USER, PASSWORD = "tester", "made-up-for-testing"
 USER2, PASSWORD2 = "passenger", "also-made-up"                 # a second person in the car
 MOVIES = ["Nordljus (2021)", "Sista Färjan (2019)", "The Long Tunnel (2023)", "Blå Timmen (2015)", "Midnight Harbor (2024)", "Örnens Dal (2011)",
@@ -43,8 +47,8 @@ def ffmpeg(*a): subprocess.check_call(["ffmpeg", "-v", "error", "-y", *a])
 
 
 def program():
-    tar, app = os.path.join(KEEP, os.path.basename(URL)), os.path.join(KEEP, "app")
-    os.makedirs(KEEP, exist_ok=True)
+    tar = os.path.join(KEEP, os.path.basename(URL))
+    app = os.path.join(KEEP, "app-" + SHA256[:12])
     if not os.path.exists(tar): urllib.request.urlretrieve(URL, tar + ".part"); os.rename(tar + ".part", tar)
     if hashlib.sha256(open(tar, "rb").read()).hexdigest() != SHA256: os.remove(tar); sys.exit("the download is not the Jellyfin that was expected")
     done = os.path.join(app, "done")                     # says which download was unpacked
@@ -84,12 +88,9 @@ def song(path, tone, title, artist, album, number):
            "-metadata", "track=%d" % number, "-c:a", "flac", path)
 
 
-MEDIA_KIND = "3"                                         # raise it when the films change: what was made before is made again
-
-
 def media():
     done = os.path.join(MEDIA, "done")
-    if os.path.exists(done) and open(done).read() == MEDIA_KIND: return
+    if os.path.exists(done): return
     shutil.rmtree(MEDIA, ignore_errors=True)
     jobs = []
     for i, m in enumerate(MOVIES):                       # the first one is longer: the tests skip in it
@@ -102,7 +103,17 @@ def media():
         d = os.path.join(MEDIA, "music", artist, album); picture(d + "/cover.jpg", album, .55 + i * .3, (600, 600))
         jobs += [(song, "%s/%02d.flac" % (d, t), 200 + 60 * t + i * 30, "Track %s %d" % (letter, t), artist, album, t) for t in range(1, 4)]
     with ThreadPoolExecutor(4) as pool: list(pool.map(lambda j: j[0](*j[1:]), jobs))
-    open(done, "w").write(MEDIA_KIND)
+    open(done, "w").close()
+
+
+def prepare():
+    """the program and the films, made once. Two runs that start at the same time: the second waits for the first"""
+    os.makedirs(KEEP, exist_ok=True)
+    with open(os.path.join(KEEP, "lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        exe = program()
+        media()
+    return exe
 
 
 def start(exe, home):
@@ -110,9 +121,11 @@ def start(exe, home):
     os.makedirs(home + "/config")
     open(home + "/config/network.xml", "w").write('<?xml version="1.0" encoding="utf-8"?>\n<NetworkConfiguration><InternalHttpPort>%d</InternalHttpPort><PublicHttpPort>%d</PublicHttpPort>'
         "<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><EnableIPv6>false</EnableIPv6><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>\n" % (port, port))
-    log = open(os.path.join(KEEP, "server.log"), "w")
+    os.makedirs(LOGS, exist_ok=True)
+    log = open(os.path.join(LOGS, "server.log"), "w")
+    os.makedirs(home + "/tmp", exist_ok=True)            # else it is /tmp/jellyfin, where another user of this computer may have been first
     return port, subprocess.Popen([exe, "--datadir", home + "/data", "--cachedir", home + "/cache", "--configdir", home + "/config", "--logdir", home + "/log", "--webdir", os.path.join(os.path.dirname(exe), "jellyfin-web"),
-                                   "--ffmpeg", shutil.which("ffmpeg")], cwd=os.path.dirname(exe), stdout=log, stderr=log)
+                                   "--ffmpeg", shutil.which("ffmpeg")], cwd=os.path.dirname(exe), stdout=log, stderr=log, env=dict(os.environ, TMPDIR=home + "/tmp"))
 
 
 def fill(base, server):
@@ -161,7 +174,7 @@ def fill(base, server):
 
 if __name__ == "__main__":
     if sys.argv[1:2] in (["-h"], ["--help"]): sys.exit(__doc__)
-    began = time.time(); exe = program(); media(); home = tempfile.mkdtemp(prefix="jellyfin-"); port, server = start(exe, home); code = 0
+    began = time.time(); exe = prepare(); home = tempfile.mkdtemp(prefix="jellyfin-"); port, server = start(exe, home); code = 0
     try:
         base = "http://127.0.0.1:%d" % port; fill(base, server)
         print("Jellyfin runs at %s, after %d s. User %s, password %s" % (base, time.time() - began, USER, PASSWORD), flush=True)

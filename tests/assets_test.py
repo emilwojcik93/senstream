@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""The icons in assets/: each leaves room around its art, like the car's own icons do. Reads the PNGs with no library.
+"""The icons in assets/: each leaves room around its art, like the car's own icons do; and the letters that the keyboard can type are in
+content/font.bin; and app.conf keeps the category that lets Android Auto+ run beside the app. Reads the files with no library.
 
     .venv/bin/python tests/assets_test.py"""
 import os
+import re
 import struct
 import sys
 import zlib
@@ -47,4 +49,14 @@ for name, size in (("tile_icon", 176), ("icon", 84), ("app_pane", 84), ("mini", 
     check("%s: the art takes 65 to 85 percent of the icon" % name, 0.65 <= k <= 0.85 and 0.65 <= (y1 - y0 + 1) / h <= 0.85, k)
     check("%s: the art is in the middle" % name, abs(x0 - (w - 1 - x1)) <= 1 and abs(y0 - (h - 1 - y1)) <= 1, (x0, x1, y0, y1))
 
+font = open(os.path.join(HERE, "content", "font.bin"), "rb").read()
+have = [struct.unpack_from("<2H", font, 12 + 18 * i) for i in range(struct.unpack_from("<H", font, 8)[0])]
+typed = "åäöéèüáíøÅÄÖÉÈÜÁÍØąćęłńóśźżĄĆĘŁŃÓŚŹŻ–·‹›−"
+for size, name in enumerate(("small", "normal", "big")):
+    lost = [c for c in typed if (ord(c), size) not in have]
+    check("the %s letters have every accented one the keyboard types" % name, not lost, "".join(lost))
+
+conf = open(os.path.join(HERE, "app.conf"), encoding="utf-8").read()
+kind = re.search(r"(?m)^Category\s*=\s*(\d+)", conf)
+check("the unit has the app among the others, not as a media app: it would close Android Auto+ for it", kind and kind[1] == "3", kind and kind[0])
 sys.exit(1 if fails else 0)

@@ -10,10 +10,10 @@ void *os_alloc(size_t n);                              /* zeroed */
 void os_free(void *p);
 void os_log(const char *f, ...);                       /* any app can read the log: no title, server, user or token */
 void os_thread(const char *name, void (*fn)(void *), void *arg);
-enum { LOCK_UI, LOCK_JOBS, LOCK_ART, LOCK_PLAY, LOCK_LOGIN, LOCKS };      /* LOCK_LOGIN: g_set's address, token and device */
+enum { LOCK_UI, LOCK_JOBS, LOCK_ART, LOCK_PLAY, LOCK_LOGIN, LOCK_GLOW, LOCKS };      /* LOCK_LOGIN: g_set's address, token and device */
 void os_lock(int which);
 void os_unlock(int which);
-void os_random(u8 *p, u32 n);
+int os_random(u8 *p, u32 n);                           /* 0: the unit has none to give, and they are all 0. Never go on with those where they are to be secret */
 void os_date(u32 *days, u32 *secs);                    /* since the year 0, as BearSSL counts */
 u8 *os_load(const char *name, u32 *n);                 /* "content/x": from the package; else from the app's data. os_free it */
 int os_save(const char *name, const void *p, u32 n);

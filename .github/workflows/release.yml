@@ -1,0 +1,63 @@
+# A tag v<version> makes a release with the package and writes spappstore.json on main.
+# Needs from build.yml (called here) the artifact "package": one .vbf, at will a *-symbols.zip, and the .conf files with PackageID, ApplicationName, Version and
+# VersionName (read in the order of their names; a later one replaces values). build.yml also checks that the tag fits them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+env:                                                     # the only lines that differ between the apps
+  REPO_NAME: Senstream
+  SUMMARY: "Modified Senstream for the IHU 3.0, not by its authors. Experiment. Films and music from your own Jellyfin server. GPL-3.0."
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - name: Release with the package, its checksum and the changes of this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}      # gh runs in a folder that is no checkout
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          awk -v v="$v" '/^## /{p = ($2 == v || $2 == "v" v || $2 == "[" v "]"); next} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q . "$RUNNER_TEMP/notes.md" || { echo "::error::CHANGELOG.md has no part for $v"; exit 1; }
+          cd "$RUNNER_TEMP/package"
+          vbf=$(echo *.vbf)
+          sha256sum -- "$vbf" > "$vbf.sha256"
+          shopt -s nullglob
+          assets=("$vbf" "$vbf.sha256" *-symbols.zip)
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
+          fi
+      - name: Write spappstore.json on main
+        run: |
+          git fetch --depth 1 origin main
+          git checkout -B main FETCH_HEAD
+          vbf=$(cd "$RUNNER_TEMP/package" && echo *.vbf)
+          conf=()
+          for f in "$RUNNER_TEMP"/package/*.conf; do conf+=(--conf "$f"); done
+          python3 -I ci/index.py "$RUNNER_TEMP/package/$vbf" "${conf[@]}" --repo-name "$REPO_NAME" --summary "$SUMMARY" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$vbf"
+          git add spappstore.json
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "index: $GITHUB_REF_NAME"
+          git push origin main

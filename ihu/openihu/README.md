@@ -1,7 +1,7 @@
 # openihu/
 
-Third-party files SPAppstore builds with, copied unmodified from the OpenIHU SDK
-v0.1 (commit 86e343f), MIT licence (see `LICENSE` in this folder):
+Third-party files SPAppstore builds with, from the OpenIHU SDK v0.1 (commit 86e343f), MIT licence (see `LICENSE` in this folder).
+Two files differ from that commit since 2026-12-26: `crt/ihulib.c` and `include/ihu/ihu.h`. The others are unmodified:
 
 * `crt/`: process entry point and a few helpers for Windows CE 7 programs built without a C library
 * `include/ihu/`: hand-written Windows CE declarations

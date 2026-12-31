@@ -1,5 +1,12 @@
 build/
-.venv/
+build-*/
+dist/
 __pycache__/
 *.pyc
+.venv/
+*.vbf
+*.apk
+*.keystore
+*.jks
 *.log
+local.env

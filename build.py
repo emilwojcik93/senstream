@@ -13,13 +13,16 @@ import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "ihu"))
 import manifest  # noqa: E402
 import toolchain  # noqa: E402
 
-SDK, OUT, SRC, CORE = os.path.join(HERE, "ihu", "openihu"), os.path.join(HERE, "build"), os.path.join(HERE, "src"), os.path.join(HERE, "core")
+FAKE = "--fake-plane" in sys.argv                         # for the tests: the video plane is a stand-in (tests/fake_plane.c)
+if FAKE: sys.argv.remove("--fake-plane")
+SDK, OUT, SRC, CORE = os.path.join(HERE, "ihu", "openihu"), os.path.join(HERE, "build-fake" if FAKE else "build"), os.path.join(HERE, "src"), os.path.join(HERE, "core")
 BR = os.path.join(HERE, "third_party", "bearssl")
 BR_FLAGS = "-w -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0".split()
 # FFmpeg's H.264 decoder, for a unit without one: of FFmpeg only what is needed for it, and h264/ in place of the rest (all as in Android Auto+)
@@ -35,6 +38,12 @@ FF_FILES = ([os.path.join(FF, "libavcodec", n + ".c") for n in FF_C] + [os.path.
 CONF = manifest.read_conf(os.path.join(HERE, "app.conf"))
 
 
+def build_id():
+    """the short commit, for the first line of each log"""
+    r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True) if shutil.which("git") else None
+    return (os.environ.get("GITHUB_SHA") or (r.stdout.strip() if r and not r.returncode else ""))[:7] or "unknown"
+
+
 def program():
     out = os.path.join(OUT, "ihu")
     os.makedirs(out, exist_ok=True)
@@ -42,13 +51,14 @@ def program():
     tc.imports("coredll", [os.path.join(SDK, "spec", "coredll.spec"), os.path.join(HERE, "ihu", "coredll_auto.spec")])
     tc.cxx_imports("qt", os.path.join(SRC, "qt.imports"))
     # -Wframe-larger-than: the unit hands out a stack page by page, see touch_stack in src/log.c. mp3.c needs more and runs on a thread that has done that
-    flags = tc.cflags + ["-ffile-prefix-map=%s=." % HERE, "-I", os.path.join(HERE, "ihu", "libc"), '-DAPP_VERSION="%s"' % CONF["VersionName"], '-DAPP_ID="%s"' % CONF["PackageID"], '-DUPDATE_LIST="%s"' % CONF.get("UpdateList", ""), "-Wall", "-Wextra", "-I", os.path.join(BR, "inc")]
+    flags = tc.cflags + ["-ffile-prefix-map=%s=." % HERE, "-I", os.path.join(HERE, "ihu", "libc"), '-DAPP_VERSION="%s"' % CONF["VersionName"], '-DAPP_ID="%s"' % CONF["PackageID"], '-DAPP_BUILD="%s"' % build_id(), '-DUPDATE_LIST="%s"' % CONF.get("UpdateList", ""), "-Wall", "-Wextra", "-I", os.path.join(BR, "inc")]
     os.makedirs(os.path.join(out, "br"), exist_ok=True)
     jobs = [(tc.cc + tc.cflags + BR_FLAGS + ["-I", os.path.join(HERE, "ihu", "libc"), "-I", os.path.join(BR, "inc"), "-I", os.path.join(BR, "src")], f, os.path.join(out, "br", os.path.splitext(os.path.basename(f))[0] + ".o"))
             for f in sorted(glob.glob(os.path.join(BR, "src", "**", "*.c"), recursive=True))]
     os.makedirs(os.path.join(out, "ff"), exist_ok=True)
     jobs += [(tc.cc + tc.cflags + FF_FLAGS, f, os.path.join(out, "ff", os.path.splitext(os.path.basename(f))[0] + ".o")) for f in FF_FILES]
-    for f in sorted(glob.glob(os.path.join(CORE, "*.c")) + glob.glob(os.path.join(SRC, "*.c*"))):
+    ours = [f for f in glob.glob(os.path.join(SRC, "*.c*")) if not (FAKE and f.endswith("graph30.c"))] + ([os.path.join(HERE, "tests", "fake_plane.c")] if FAKE else [])
+    for f in sorted(glob.glob(os.path.join(CORE, "*.c")) + ours):
         big = os.path.basename(f) in ("mp3.c", "art.c")      # other people's code in them
         cmd = tc.cxx + flags + tc.cxxflags if f.endswith(".cpp") else tc.cc + flags
         jobs.append((cmd + (["-w"] if big else ["-Wframe-larger-than=3900"]), f, os.path.join(out, os.path.splitext(os.path.basename(f))[0] + ".o")))
@@ -68,12 +78,26 @@ def program():
     return tc.link(CONF["ViewProcess"], [j[2] for j in jobs], ["coredll", "qt"])
 
 
+def check_qml():
+    """No test on the PC runs the QML, and in a car a file with a syntax error only means that no finger arrives (NordJar 0.1.0). Its grammar takes no
+    bare for, while, var or return after "onSomething:"; that needs braces. qmllint sees the rest, where there is one."""
+    for f in glob.glob(os.path.join(HERE, "qml", "*.qml")):
+        bad = re.findall(r"(?m)^.*\bon[A-Z]\w*[ \t]*:[ \t]*(?:for|while|do|var|let|const|return|function|throw)\b.*$", open(f, encoding="utf-8").read())
+        if bad: sys.exit("%s: braces are needed: %s" % (f, bad[0].strip()))
+        lint = shutil.which("qmllint-qt5") or shutil.which("qmllint")
+        if lint and subprocess.run([lint, f]).returncode: sys.exit("%s: qmllint refuses it" % f)
+
+
 def package():
     exe, pkg = program(), os.path.join(OUT, "pkg")
+    check_qml()
     shutil.rmtree(pkg, ignore_errors=True)
     for d in ("qml", "content"): shutil.copytree(os.path.join(HERE, d), os.path.join(pkg, d))
     for f in glob.glob(os.path.join(HERE, "assets", "*.png")) + [exe, os.path.join(HERE, "LICENSE"), os.path.join(HERE, "THIRD-PARTY.md"), os.path.join(FF, "COPYING.LGPLv2.1")]:
         shutil.copy(f, pkg)
+    os.makedirs(os.path.join(pkg, "licenses"))             # what has to go with the program, see THIRD-PARTY.md
+    for name, f in (("bearssl", "third_party/bearssl/LICENSE.txt"), ("openihu", "ihu/openihu/LICENSE"), ("MPL-2.0", "licenses/MPL-2.0.txt")):
+        shutil.copy(os.path.join(HERE, f), os.path.join(pkg, "licenses", name + ".txt"))
     manifest.write_manifest(CONF, os.path.join(pkg, "ManifestFile.ini"))
     print("package folder %s (%d kB)" % (pkg, sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(pkg) for f in fs) // 1024))
     return pkg
@@ -93,7 +117,10 @@ def car(letters):
     subprocess.check_call([sys.executable, os.path.join(HERE, "tools", "deploy-vbf.py"), "pack", pkg, out, "--lzss", lzss,
                            "--sw-version", letters, "--app-version", CONF["VersionName"]])
     made, = glob.glob(os.path.join(out, "*.vbf"))         # deploy-vbf.py keeps eight letters of the name
-    os.rename(made, os.path.join(out, "%s_v%s.vbf" % (CONF["ApplicationName"], CONF["VersionName"])))
+    os.rename(made, os.path.join(out, "%s_v%s.vbf" % (CONF["ApplicationName"].replace(" ", ""), CONF["VersionName"])))
+    name = CONF["ApplicationName"].replace(" ", "")          # the map, so that the address of a crash can be read
+    with ZipFile(os.path.join(out, "%s-%s-symbols.zip" % (name, CONF["VersionName"])), "w", ZIP_DEFLATED) as z:
+        z.write(os.path.join(OUT, "ihu", CONF["ViewProcess"][:-4] + ".map"), CONF["ViewProcess"][:-4] + ".map")
 
 
 if __name__ == "__main__":

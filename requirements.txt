@@ -2,4 +2,6 @@
 ziglang==0.17.1
 unicorn==2.1.4
 pillow==13.0.0
+numpy==2.5.5
+scipy==1.18.1
 # only for tools/preview.py: pip install PySide6-Essentials==6.12.1

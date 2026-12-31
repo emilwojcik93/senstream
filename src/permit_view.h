@@ -1,4 +1,4 @@
-/* permit_view.h - the view's side of the network permit (core/net/permit.h says what it is for).
+/* permit_view.h - the view's side of the network permit (permit.h says what it is for).
  *
  * Calls the unit's network framework in this order and with these arguments (docs/internet.md in SPAppstore):
  *   SetOnEventCallback(callback, 100), RequestStreamConnection("https://<host>:443/", 1, 0, "") - that form is known to work, for
@@ -6,7 +6,7 @@
  *   RequestStreamControl(0); then status 0 in the callback, or two seconds without any, is a grant.
  *   Giving it back: RequestStreamControl(1), SetOffEventCallback().
  * tick() must run on the thread that made the application object. The framework's calls come in
- * through a table, so tools/permit-test.cpp can run all this on a PC against a stand-in. */
+ * through a table, so that it can be run on a PC against a stand-in, as Android Auto+ does. */
 #pragma once
 #include "permit.h"
 

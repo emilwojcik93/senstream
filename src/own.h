@@ -14,7 +14,7 @@ void own_close(void);
 int own_decode(const u8 *p, u32 n, own_picture *out);
 int own_whole(const u8 *p, u32 n);                    /* 1: a picture that needs no other (IDR) */
 int own_spare(const u8 *p, u32 n);                    /* 1: no other picture needs this one: it may be left out */
-void own_quick(int on);                               /* 1: less work for pictures that no other needs, which then look a little coarser */
+void own_quick(int on);                               /* 1: less work for pictures that no other needs, which then look a little coarser. 2: for all of them, which gets worse from one to the next */
 u32 own_most(void);                                   /* the most memory it has had, in bytes */
 #ifdef __cplusplus
 }

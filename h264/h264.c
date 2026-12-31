@@ -298,7 +298,7 @@ int h264_decode(const unsigned char *p, int n, h264_picture *out)
   return 1;
 }
 
-void h264_quick(int on) { if (ctx) ctx->skip_loop_filter = on ? AVDISCARD_NONREF : AVDISCARD_DEFAULT; }
+void h264_quick(int on) { if (ctx) ctx->skip_loop_filter = on > 1 ? AVDISCARD_ALL : on ? AVDISCARD_NONREF : AVDISCARD_DEFAULT; }
 
 void h264_forget(void)
 {

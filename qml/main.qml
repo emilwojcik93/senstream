@@ -11,11 +11,13 @@ Item {
     property int safeWidth: 0
     property int safeHeight: 0
     property int freeY: 0                         // above it a banner of the unit covers the app
+    property int hole: 0                          // 1: a picture is on the unit's video plane, behind this window
     signal finger(int kind, int x, int y)         // 0 down, 1 up, 2 moved
 
     Rectangle {
         x: plane.safeX; y: plane.safeY; width: plane.safeWidth; height: plane.safeHeight
         color: "#0b0d12"
+        visible: !plane.hole
     }
     MouseArea {
         x: plane.safeX; y: plane.freeY; width: plane.safeWidth; height: plane.safeY + plane.safeHeight - plane.freeY

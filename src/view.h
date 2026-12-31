@@ -15,7 +15,7 @@ extern "C" void player_tell(ui_player *p);
 inline void *operator new(unsigned int, void *p) { return p; }
 
 extern const QMetaObject *const qobject_meta_import __asm__("__imp_?staticMetaObject@QObject@@2UQMetaObject@@B");
-extern "C" wchar_t g_base[260];                      /* the package folder, "\\HDD3\\Qt\\0x000000E8\\" */
+extern "C" wchar_t g_base[260];                      /* the package folder, "\\HDD3\\Qt\\0x000000F4\\" */
 
 /* shell.cpp */
 class PlayerShell;

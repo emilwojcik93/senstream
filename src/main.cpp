@@ -23,7 +23,7 @@ extern "C" int ihu_main(void)
   wchar_t dir[260], path[320], qdir[300];
   int n = (int)GetModuleFileNameW(0, dir, 260);
   while (n > 0 && dir[n - 1] != L'\\') n--;
-  dir[n] = 0;                                              /* ...0x000000E8\app\ */
+  dir[n] = 0;                                              /* ...0x000000F4\app\ */
   int b = n - 1;
   while (b > 0 && dir[b - 1] != L'\\') b--;
   for (int i = 0; i < b; i++) g_base[i] = dir[i];
@@ -38,6 +38,7 @@ extern "C" int ihu_main(void)
   log_run();
   os_start();
   net_start();
+  jelly_plane = video_can_plane();
   settings_load();
   settings_tell();
 
@@ -64,10 +65,13 @@ extern "C" int ihu_main(void)
   ui_start();
   jelly_start();
   update_start();
+  hand_start();
   art_start();
   sound_start();
+  hush_start();
   player_start();
   car_start();
+  carword_start();
   dim_start();
   camera_start();
   PlayerShell *shell = shell_start(view);
@@ -81,6 +85,7 @@ extern "C" int ihu_main(void)
   player_stop();
   permit_stop();
   Sleep(600);                                              /* the decoder is given back */
+  video_end();
   log_flush();
   return rc;
 }

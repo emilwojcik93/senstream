@@ -9,9 +9,20 @@
  *
  * An IHU 3.0 has no such decoder. There the app's own (own.c, FFmpeg's) does it on the processor, on the decoder thread:
  *
- *   player -> queue -> [decoder thread]: own.c, copy -> row of pictures, put in order -> the drawing thread */
+ *   player -> queue -> [decoder thread]: own.c, copy -> row of pictures, put in order -> the drawing thread
+ *
+ * A 3.0 has the unit's own filters as well (graph30.c), which put the picture on the video plane behind the window. They are used first:
+ *
+ *   player -> queue -> [decoder thread]: waits until it is due -> graph30.c -> the plane
+ *
+ * That renderer shows a picture as soon as it has it, so here each is given when it is due by the sound, less what the decoder takes.
+ * A decoder that has to put pictures in order holds `hold` of them back: then the picture that goes in is a later one than the one that
+ * comes out, and it goes when the one that comes out is due. Should the filters fail, the film goes on with the app's own decoder. */
 #include "unit.h"
 #include "own.h"
+#include "graph30.h"
+#include "../core/jelly.h"
+#include "../core/media.h"
 
 /* ---- what is asked for ---- */
 static struct { int w, h; } want, now;                 /* now: what the open decoder was opened for */
@@ -28,7 +39,7 @@ static u32 slot_in, slot_out;
 /* ---- the row of pictures: `seen` is on the screen, those after it up to `made` wait ---- */
 #define PICTURES 6
 static struct { u8 *p; u32 ms; } row_of[PICTURES];
-static u32 row_room, made, seen, any_seen, decoded, skipped;
+static u32 row_room, made, seen, any_seen, decoded, skipped, drawn;
 static int pic_w, pic_h;
 static volatile int picture_mode, taking;              /* taking: the picture thread has a buffer of the decoder in its hands */
 #define waiting() (made - seen - 1)
@@ -56,6 +67,32 @@ static u32 time_out(u32 told)                          /* told: what the decoder
   lock_out(&lk);
   return r;
 }
+
+/* ---- the unit's filters ---- */
+static volatile int plane, on_plane;                   /* plane: they are open, the window may place the picture. on_plane: also while they are opened */
+static int plane_w, plane_h, room_w = 748, room_h = 856;
+static int put_x, put_y, put_w, put_h;                 /* where it was put last */
+static lock place_lk;
+static u32 opened, shown_then;                         /* when the filters were joined, and the pictures they had shown by then */
+static volatile int marked;
+#define HELD_MOST 8
+static struct {
+  u32 ms[HELD_MOST + 1], sample[8], given, samples, last_give, last_drawn, joins;
+  int n, hold, lead8;                                  /* ms: of the pictures that are held back. lead8: eight times the decoder's ms */
+} pace;
+static struct { u32 ms, tick; } gave[64];
+static u32 late_most, gives;
+
+/* The film since its last whole picture. When the plane has been away (a list over the film, the small place, the reversing camera) its decoder needs all
+ * of it again, and the next whole picture of the stream can be ten seconds away: so what is here goes through the decoder once more, as fast as it
+ * can, and the picture is back in a second, also while the film stands. chase: how far that has come, -1: nothing to be caught up with */
+#define KEPT_BYTES (12u << 20)
+#define KEPT_MOST 1500
+static struct { u8 *p; u32 used, n; int good; struct { u32 at, n, ms; } of[KEPT_MOST]; } kept;
+static int chase = -1, was_up, open_room_w, open_room_h;
+static u32 chase_at;
+
+static void mark(int on);
 
 int video_push(const u8 *p, u32 n, u32 ms, int key)
 {
@@ -269,7 +306,6 @@ static int give(const u8 *p, u32 all, u32 ms, int turn)
  * A small file is written before it is opened, straight to the disk, and taken away when it has run for a while. Is it still there at
  * the next start, then the decoder is left alone until the user wants it all the same: no unit restarts again and again. */
 static volatile int hold;
-static int marked;
 static void marker(wchar_t *w) { wsprintfW(w, L"%sdecoder.try", g_data); }
 static void mark(int on)
 {
@@ -289,6 +325,8 @@ static void mark(int on)
 void video_check(void)
 {
   wchar_t w[320];
+  lock_init(&place_lk);
+  graph30_check();                                     /* a run that died with its picture up left the display in its mode */
   marker(w);
   if (!ihu_file_exists(w)) return;
   hold = marked = 1;
@@ -303,13 +341,181 @@ static u32 own_n, own_sum, own_top;                    /* pictures decoded; ms f
 
 static int units_decoder(void)                         /* 0: this unit has none, as an IHU 3.0 */
 {
-  static int there;                                    /* asked again as long as it is not: it may have failed for another reason */
+  static int there, told;                              /* asked again as long as it is not: it may have failed for another reason */
   if (!there) {
     HANDLE h = LoadLibraryW(L"libomxr_core.dll");
     there = h != 0;
-    LOG("[video] %s", there ? "the unit's decoder is used" : "this unit has no decoder that can be used: the app's own is");
+    if (there || !told) LOG("[video] %s", there ? "the unit's decoder is used" : "this unit has no decoder that can be used: the app's own is");
+    told = 1;
   }
   return there;
+}
+
+int video_can_plane(void)
+{
+  return !units_decoder() && ihu_file_exists(L"\\Windows\\DecoderFilterH264.dll");
+}
+int video_on_plane(void) { return on_plane; }
+void video_plane_size(int *w, int *h) { *w = plane ? plane_w : 0; *h = plane ? plane_h : 0; }
+void video_place(int x, int y, int w, int h, int aw, int ah)
+{
+  lock_in(&place_lk);
+  if (aw >= 16 && ah >= 16) { room_w = aw; room_h = ah; }
+  if (w <= 0 || h <= 0) x = y = w = h = 0;
+  if (plane && (x != put_x || y != put_y || w != put_w || h != put_h)) {
+    put_x = x; put_y = y; put_w = w; put_h = h;
+    graph30_place(x, y, w, h);
+  }
+  lock_out(&place_lk);
+}
+int video_showing(void) { return plane && put_w && graph30_state() == G30_PICTURE; }
+void video_end(void) { graph30_end(); }
+
+void video_mark(void)                                  /* the graph's thread: the filters are about to be made anew */
+{
+  marked = 0; mark(1);
+  opened = GetTickCount(); shown_then = graph30_shown();
+}
+
+static void shut_plane(void)
+{
+  look_stop();
+  lock_in(&place_lk);
+  plane = 0;
+  graph30_place(0, 0, 0, 0);
+  lock_out(&place_lk);
+  if (graph30_held()) {                                /* the camera, say, has the display: the filters stay until it is given back */
+    u32 t = GetTickCount();
+    LOG("[video] the car has the screen: the filters are let go when it gives it back");
+    while (graph30_held() && GetTickCount() - t < 60000) Sleep(50);
+    LOG("[video] %s after %u ms", graph30_held() ? "it has not" : "it has", GetTickCount() - t);
+  }
+  LOG("[video] letting the unit's filters go: %u pictures given, %u shown, %d held back, %d ms for the decoder, at most %u ms late",
+      pace.given, graph30_shown(), pace.hold, pace.lead8 / 8, late_most);
+  if (!graph30_close()) LOGE("[video] one of the unit's filters does not let go");
+  on_plane = 0;
+}
+
+/* The queue holds the film some seconds ahead: look.c gets its next whole picture from there, before it is shown */
+static u32 looked_to;                                  /* searched up to here */
+static void look_ahead(void)
+{
+  lock_in(&lk); u32 in = slot_in; lock_out(&lk);
+  if (player_state == PLAYER_PAUSED || looked_to - slot_out > in - slot_out) looked_to = slot_out;
+  for (; looked_to != in; looked_to++) { u32 i = looked_to % SLOTS; if (slot[i].key && !look_give(slot[i].p, slot[i].n, slot[i].ms)) break; }
+}
+
+/* 1: they are joined. p: a picture with the stream's settings */
+static int open_plane(const u8 *p, u32 n, int turn)
+{
+  int r = -1;
+  chase = 0; was_up = 0;                               /* catch_up gives the first pictures too, once the window has made room for them */
+  if (!h264_size(p, n, &plane_w, &plane_h)) return 0;
+  on_plane = 1;
+  marked = 0; mark(1);
+  for (u32 t = GetTickCount(); r < 0 && turn == asked && GetTickCount() - t < 5000; ) {
+    lock_in(&place_lk); open_room_w = room_w; open_room_h = room_h; lock_out(&place_lk);
+    if ((r = graph30_open(plane_w, plane_h, 0, plane_w, open_room_w, open_room_h)) < 0) Sleep(250);
+  }
+  if (r != 1) {
+    if (turn == asked) LOGE("[video] the unit's filters cannot be used: %s", r < 0 ? "the car has the decoder" : graph30_error());
+    if (turn == asked && r < 0) jelly_refused = 1;     /* player.c asks for a stream that the processor can do */
+    graph30_close();
+    mark(0); on_plane = 0;
+    return 0;
+  }
+  memset(&pace, 0, sizeof pace);
+  pace.hold = h264_reorder(p, n); if (pace.hold > HELD_MOST) pace.hold = HELD_MOST;
+  pace.lead8 = 16 * 8;
+  late_most = gives = 0;
+  opened = GetTickCount(); shown_then = 0;
+  look_start(plane_w, plane_h);
+  looked_to = slot_out;
+  lock_in(&place_lk); plane = 1; put_x = put_y = put_w = put_h = 0; lock_out(&place_lk);
+  LOG("[video] the unit's filters and its video plane, %dx%d, %d pictures held back to put them in order", plane_w, plane_h, pace.hold);
+  return 1;
+}
+
+/* how many ms the picture for `ms` has to wait before it is given */
+static int plane_wait(u32 ms)
+{
+  u32 out = ms;
+  if ((int)pace.given <= pace.hold || pace.n < pace.hold) return 0;      /* nothing can come out yet */
+  for (int i = 0; i < pace.n; i++) if ((int)(pace.ms[i] - out) < 0) out = pace.ms[i];
+  return (int)(out - player_ms()) - pace.lead8 / 8;
+}
+
+static void keep_film(const u8 *p, u32 n, u32 ms, int key)
+{
+  if (key) {
+    if (!kept.p) kept.p = ihu_alloc(KEPT_BYTES);
+    kept.used = kept.n = 0; kept.good = kept.p != 0;
+    if (chase > 0) chase = 0;                          /* what came before it is needed no more */
+  }
+  if (!kept.good) return;
+  if (kept.n == KEPT_MOST || kept.used + n > KEPT_BYTES) { kept.good = 0; LOG("[video] too much film since the last whole picture to keep it"); return; }
+  copy_fast(kept.p + kept.used, p, n);
+  kept.of[kept.n].at = kept.used; kept.of[kept.n].n = n; kept.of[kept.n++].ms = ms;
+  kept.used += (n + 15) & ~15u;
+}
+static void forget_film(void) { if (kept.p) ihu_free(kept.p); kept.p = 0; kept.used = kept.n = 0; kept.good = 0; chase = -1; was_up = 0; }
+/* the feeding thread, before each picture. 1: more of the old ones are to go in now */
+static int catch_up(void)
+{
+  int up = graph30_state() == G30_PICTURE, there, inside = graph30_inside();
+  u32 t = GetTickCount();
+  lock_in(&place_lk); there = put_w > 0; lock_out(&place_lk);
+  if (up) was_up = 1;
+  if (!there || (was_up && !up)) {                     /* it has no place, or was taken away: from the beginning, once it can be seen */
+    if (chase < 0) LOG("[video] the picture is away, the film is kept from its last whole picture on");
+    was_up = 0; chase = 0; chase_at = t;
+    if (!there) return 0;
+  }
+  if (chase < 0 || !kept.good) return 0;
+  if (up || inside || !chase) chase_at = t;
+  else if (t - chase_at > 300) { chase = 0; chase_at = t; }      /* none is in there and none has come out: they were thrown away, as by a second word of the car's */
+  for (; chase < (int)kept.n && inside < 24; chase++, inside++) {
+    graph30_tag = kept.of[chase].ms;
+    graph30_give(kept.p + kept.of[chase].at, kept.of[chase].n);
+  }
+  if (chase == (int)kept.n && up) { chase = -1; pace.samples = 0; pace.last_give = t; if (kept.n > 30) LOG("[video] the picture is there, %u pictures were given at once", kept.n); return 0; }
+  return 1;
+}
+
+static void plane_give(const u8 *p, u32 n, u32 ms, int only_kept)
+{
+  u32 t = GetTickCount(), tag, tick, drawn;
+  if (graph30_state() == G30_PICTURE && !only_kept) {
+    /* what the unit's decoder really does is measured: the pictures that are still inside when the next one goes in, */
+    if (t - pace.last_give >= 25) {
+      pace.sample[pace.samples++ & 7] = (u32)graph30_inside();
+      if (pace.samples >= 8) {
+        u32 least = HELD_MOST;
+        for (int i = 0; i < 8; i++) if (pace.sample[i] < least) least = pace.sample[i];
+        if ((int)least != pace.hold) { LOG("[video] the decoder holds %u pictures back, not %d", least, pace.hold); pace.hold = (int)least; }
+      }
+    }
+    /* and, when it holds none back, the time from giving one to the renderer's having it */
+    drawn = graph30_last(&tag, &tick);
+    if (drawn != pace.last_drawn && !pace.hold) for (int i = 0; i < 64; i++) if (gave[i].ms == tag) {
+      int d = (int)(tick - gave[i].tick);
+      if (d >= 0 && d < 100) pace.lead8 += (d < 5 ? 5 : d > 60 ? 60 : d) - pace.lead8 / 8;
+      break;
+    }
+    pace.last_drawn = drawn;
+    if (player_state == PLAYER_PLAYING) { int late = (int)(player_ms() - ms); if (late > (int)late_most && !pace.hold) late_most = (u32)late; }
+  }
+  if (pace.n <= HELD_MOST) pace.ms[pace.n++] = ms;
+  while (pace.n > pace.hold) {                         /* the earliest of them comes out now */
+    int least = 0;
+    for (int i = 1; i < pace.n; i++) if ((int)(pace.ms[i] - pace.ms[least]) < 0) least = i;
+    pace.ms[least] = pace.ms[--pace.n];
+  }
+  gave[gives & 63].ms = ms; gave[gives++ & 63].tick = t;
+  pace.given++; pace.last_give = t;
+  if (only_kept) return;                               /* catch_up gives it, after those before it */
+  graph30_tag = ms;
+  graph30_give(p, n);
 }
 
 static void urgency(int priority)                      /* of this thread. Work on the processor must not hold up the window: as urgent as that, no more */
@@ -383,15 +589,19 @@ static int own_give(const u8 *p, u32 n, u32 ms, int turn)
 /* ---- the thread that feeds the decoder ---- */
 static DWORD decoder(void *unused)
 {
-  int turn = 0, open = 0, bad = 0, again = 0, own = 0, gate = 0;      /* open: 1 it runs, -1 it does not work. own: 1 the app's own is open. gate: 1 on from a picture that needs no other */
-  u32 opened = 0, before = 0;
+  int turn = 0, open = 0, bad = 0, again = 0, own = 0, gate = 0;      /* open: 1 it runs, 2 the app's own does, 3 the unit's filters do, -1 it does not work. gate: 1 on from a picture that needs no other */
+  int no_plane = 0;                                    /* the filters have failed for this film */
+  u32 before = 0;
   (void)unused;
   touch_stack(OWN_STACK_PAGES);
   for (;;) {
     WaitForSingleObject(work, 250);
     if (turn != asked) {
       turn = asked;
+      if (open == 3) shut_plane();
+      forget_film();
       shut();
+      no_plane = 0;
       if (own) { LOG("[video] own decoder closed, it had %u kB at most", own_most() >> 10); own_close(); own = 0; }
       if (!hold) mark(0);
       open = bad = again = 0;
@@ -403,10 +613,47 @@ static DWORD decoder(void *unused)
     }
     while (wanted && turn == asked) {
       u32 i, have;
+      int busy = open == 3 && graph30_state() != G30_FAILED && graph30_state() != G30_HUNG && catch_up();
+      if (open == 3) {                                 /* another size of the picture: the renderer's is fixed, so the filters are joined anew */
+        lock_in(&place_lk); int other = put_w > 0 && (room_w != open_room_w || room_h != open_room_h); lock_out(&place_lk);
+        if (other) {
+          LOG("[video] the picture gets another size");
+          shut_plane();
+          if (!kept.good) { mark(0); open = 0; }       /* from the next whole picture on */
+          else if (!open_plane(kept.p + kept.of[0].at, kept.of[0].n, turn)) { no_plane = 1; open = 0; }
+          continue;
+        }
+      }
       lock_in(&lk); have = slot_in - slot_out; i = slot_out % SLOTS; lock_out(&lk);
-      if (!have) break;
+      if (!have) { if (!busy) break; Sleep(5); continue; }
       /* the slot is ours until slot_out moves on */
+      if (!open && slot[i].key && !hold && !no_plane && !jelly_refused && g_set.hardware && video_can_plane()) {
+        if (open_plane(slot[i].p, slot[i].n, turn)) open = 3; else no_plane = 1;
+        continue;
+      }
+      if (open == 3) {
+        int s = graph30_state(), w, h;
+        if (s == G30_FAILED || s == G30_HUNG) {
+          LOGE("[video] the unit's filters: %s. The app's own decoder goes on from the next whole picture", graph30_error());
+          shut_plane(); mark(0); no_plane = 1; open = 0;
+          continue;
+        }
+        if (slot[i].key && h264_size(slot[i].p, slot[i].n, &w, &h) && (w != plane_w || h != plane_h)) {
+          LOG("[video] the stream is %dx%d from here on", w, h);
+          shut_plane(); open = 0;
+          continue;
+        }
+        if (marked && GetTickCount() - opened > 5000 && (graph30_shown() - shown_then >= 30 || graph30_idle())) mark(0);
+        look_ahead();
+        int wait = plane_wait(slot[i].ms);
+        if (wait > 0) { Sleep(busy && wait > 5 ? 5 : wait < 10 ? (u32)wait : 10); continue; }
+        keep_film(slot[i].p, slot[i].n, slot[i].ms, slot[i].key);
+        plane_give(slot[i].p, slot[i].n, slot[i].ms, chase >= 0 && kept.good);
+        lock_in(&lk); if (turn == asked) slot_out++; lock_out(&lk);
+        continue;
+      }
       if (!open && slot[i].key && !units_decoder()) {
+        if (!look_free()) { Sleep(10); continue; }
         urgency(251);
         own = own_open(); open = own ? 2 : -1; gate = 1;
         if (own) LOG("[video] own decoder"); else { LOGE("[video] no memory for the app's own decoder"); own_close(); video_state = VIDEO_BROKEN; }
@@ -451,13 +698,22 @@ static DWORD decoder(void *unused)
 /* ---- the thread that takes the pictures ---- */
 static int row_ready(u32 need)
 {
+  static u8 *old[PICTURES];                            /* the row before this one: one of its pictures may be on its way to the screen */
+  u8 *p[PICTURES];
+  int i;
   if (row_room >= need) return 1;
+  for (i = 0; i < PICTURES; i++) { ihu_free(old[i]); old[i] = 0; }      /* the one before that is not */
+  for (i = 0; i < PICTURES; i++) if (!(p[i] = ihu_alloc(need))) break;
+  if (i < PICTURES) {
+    while (i) ihu_free(p[--i]);
+    LOGE("[video] no memory for pictures");
+    return 0;
+  }
   lock_in(&lk);
   any_seen = 0; seen = made - 1; row_room = need;
-  for (int i = 0; i < PICTURES; i++) if (!(row_of[i].p = ihu_alloc(need))) row_room = 0;     /* the old ones are left: one may be on its way to the screen */
+  for (i = 0; i < PICTURES; i++) { old[i] = row_of[i].p; row_of[i].p = p[i]; }
   lock_out(&lk);
-  if (!row_room) LOGE("[video] no memory for pictures");
-  return row_room != 0;
+  return 1;
 }
 
 static void keep(const omx_buffer *b)
@@ -516,7 +772,14 @@ static DWORD taker(void *unused)
 }
 
 /* ---- for the drawing thread and the player ---- */
-int video_ready(void) { int r = 0; if (work) { lock_in(&lk); r = (int)waiting(); lock_out(&lk); } return r; }
+int video_ready(void)
+{
+  int r = 0;
+  if (!work) return 0;
+  lock_in(&lk); r = (int)waiting(); lock_out(&lk);
+  if (plane) { lock_in(&lk); r = graph30_shown() || GetTickCount() - opened > 1500 ? (int)(slot_in - slot_out) : 0; lock_out(&lk); }      /* begins with the first picture up, if it comes up */
+  return r;
+}
 int video_due(u32 ms)
 {
   int r = 0;
@@ -529,14 +792,20 @@ const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh)
 {
   const u8 *r = 0;
   *fresh = 0;
-  if (!work) return 0;
+  if (!work || !wanted) return 0;                      /* also a picture that was still on its way when it ended */
   lock_in(&lk);
   for (int steps = 0; waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); steps++) { seen++; any_seen = 1; *fresh = 1; if (steps) skipped++; }
+  drawn += (u32)*fresh;
   if (any_seen) { r = row_of[seen % PICTURES].p; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
   lock_out(&lk);
   return r;
 }
-void video_counts(u32 *shown, u32 *left_out) { *shown = decoded - skipped; *left_out = skipped; }
+u32 video_drawn(void) { return plane ? graph30_shown() : drawn; }
+void video_counts(u32 *shown, u32 *left_out)
+{
+  *shown = plane ? graph30_shown() : decoded - skipped;
+  *left_out = plane ? 0 : skipped;
+}
 
 void video_start(int w, int h)
 {

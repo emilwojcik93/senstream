@@ -6,6 +6,7 @@
  * Built with ihu/toolchain.py and no Qt headers, so the object that receives Qt signals has its meta-object written out by hand
  * below (what moc would generate for a class with five slots). */
 #include "view.h"
+#include "../core/glow.h"
 
 /* ---- meta-object of PlayerShell ------------------------------------------------ */
 
@@ -97,7 +98,7 @@ public:
   PlayerShell(QQuickView *v, QIVIBuiltInSystemUI *ui)
     : QObject(0), view(v), sysui(ui), timer(0), ticks(0),
       changing(false), allowed(false), loaded(false),
-      frames(0), blank(0), described(0), beat(0), told_keys(0), pressed(0), last()
+      frames(0), blank(0), described(0), beat(0), told_keys(0), pressed(0), hole(0), last()
   {
   }
 
@@ -123,6 +124,7 @@ public:
   {
     LOG("[view] notifyWillSetWidgetState");
     changing = true;
+    video_place(0, 0, 0, 0, 0, 0);                     /* the plane does not move with the window */
     described = 0;                                     /* given anew after every change, as the unit may have shown another app */
     watch();
     sysui->reportWillSetWidgetStateCompleted(QIVIBuiltInSystemUI::PausingResultNoCapture);
@@ -150,16 +152,27 @@ public:
   void onTouch(void **a)
   {
     if (!a || !a[1] || !a[2] || !a[3]) return;
-    int what = ui_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], GetTickCount());
+    carry_out(ui_touch(*(int *)a[1], *(int *)a[2], *(int *)a[3], GetTickCount()));
+    onBeat();
+    view->quickWindow()->update();
+  }
+  void carry_out(int what)
+  {
     if (what == UI_TOGGLE) player_toggle();
     if (what == UI_START) player_play(ui_queue, ui_count, ui_at, ui_from);
     if (what == UI_CLIP) player_clip();
     if (what == UI_SEEK) player_seek(ui_from);
     if (what == UI_NEXT) player_next();
+    if (what == UI_PICK) player_pick(ui_pick_sound, ui_pick_subs, ui_from, ui_pick_light);
     if (what == UI_STOP) player_stop();
+    if (what == UI_QUIT) {
+      LOG("[view] the app is closed from its settings");
+      player_stop();
+      void (*quit)();
+      *(void **)&quit = dll_function(dll_load("Qt5Core.dll"), "?quit@QCoreApplication@@SAXXZ");
+      if (quit) quit(); else LOGE("[view] this Qt has no way to be closed");
+    }
     if (what == UI_FULL && sysui) { LOG("[view] full screen asked for"); sysui->requestFullScreenView(); }
-    onBeat();
-    view->quickWindow()->update();
   }
 
   /* everything sent to the window comes past here first */
@@ -172,6 +185,8 @@ public:
     if (told_keys < 60) { told_keys++; LOG("[view] key %x %s", key, type == QEvent::KeyPress ? "down" : "up"); }
     if (!what) return false;
     if (k->isAutoRepeat()) return true;
+    int held = hand_key(what == BUTTON_NEXT ? 1 : what == BUTTON_PREV ? -1 : 0, type == QEvent::KeyPress);      /* over a film these two count when let go */
+    if (held) { pressed = 0; if (held == 2) onButton(what); return true; }
     /* at times only the end of a press is told */
     if (type == QEvent::KeyPress) { pressed = key; onButton(what); }
     else { if (pressed != key) onButton(what); pressed = 0; }
@@ -245,6 +260,7 @@ private:
   /* in the small place a banner of the unit covers the upper part; there is a button for the full screen, which is the user's to ask for */
   void place()
   {
+    video_place(0, 0, 0, 0, 0, 0);                     /* the next beat puts it where it now belongs */
     int top = last.layoutState == 3 && last.secondaryY > last.y && last.secondaryY < last.y + last.height - 100 ? last.secondaryY : last.y;
     put("safeX", last.x); put("safeY", last.y); put("safeWidth", last.width); put("safeHeight", last.height); put("freeY", top);
     ui_place(last.x, top, last.width, last.y + last.height - top, last.layoutState == 3);
@@ -258,9 +274,18 @@ private:
     player_beat();
     permit_beat();
     static ui_player p;
+    hand_beat(allowed && !changing);
     player_tell(&p);
+    video_plane_size(&p.film_w, &p.film_h);
     ui_playing(&p);
-    if (allowed && (ui_moving() || video_due(player_ms()))) view->quickWindow()->update();
+    carry_out(ui_later(GetTickCount()));               /* also when the app is not on the screen: the car's buttons */
+    int r[4], aw, ah;                                  /* the picture on the unit's video plane: where, and the window see-through there */
+    ui_plane(r, &aw, &ah);
+    bool away = !allowed || changing || (car_moving && !g_set.drive_video);
+    video_place(r[0], r[1], away ? 0 : r[2], r[3], aw, ah);
+    int through = video_showing();
+    if (through != hole) { hole = through; put("hole", hole); view->quickWindow()->update(); }
+    if (allowed && (ui_moving() || video_due(player_ms()) || glow_due(GetTickCount()))) view->quickWindow()->update();
   }
 
   /* once a minute how the app is doing, and at once when the window's thread has stood still */
@@ -294,10 +319,13 @@ private:
     allowed = on;
     LOG("[view] window %s", on ? "shown" : "hidden");
     if (!on) {
+      video_place(0, 0, 0, 0, 0, 0);
+      ui_gone();
       player_hidden();
       view->window()->hide();
       return;
     }
+    player_shown();
     view->window()->show();
     view->window()->requestActivate();
   }
@@ -308,6 +336,7 @@ private:
   unsigned frames, blank;
   int described, beat;                                 /* described: what the tile was given last. 0 nothing yet, 1 name and picture, 2 cleared */
   int told_keys, pressed;                              /* pressed: the key whose press was told */
+  int hole;
   SystemUI_LayoutInfo last;
 };
 
@@ -317,6 +346,7 @@ static void draw()
   static bool told;
   int w = 0, h = 0, fresh = 0;
   const u8 *uv = 0, *y = video_take(player_ms(), &uv, &w, &h, &fresh);
+  if (y && fresh) look_drawn(y, uv, w, h);
   draw_all(y, uv, w, h, fresh, GetTickCount());
   if (draw_broken && !told) { told = true; LOGE("[view] OpenGL: a shader or a setting is refused, nothing can be drawn"); }
 }
@@ -371,14 +401,15 @@ PlayerShell *shell_start(QQuickView *view)
   QIVIBuiltInSystemUI *sysui = load_ivi() ? new (ihu_alloc(1024)) QIVIBuiltInSystemUI() : 0;
   shell_meta.d.superdata = qobject_meta_import;
   PlayerShell *shell = new (ihu_alloc(sizeof(PlayerShell) + 64)) PlayerShell(view, sysui);
-  view->object()->installEventFilter(shell);
   link_signal(view->object(), "2frameSwapped()", shell, "1onFrame()", "frameSwapped");
   link_signal(view->object(), "2afterRendering()", shell, "1onDraw()", "afterRendering", Qt::DirectConnection);
+  view->object()->installEventFilter(shell);
   if (sysui) {
     link_signal(sysui->object(), "2notifyWillSetWidgetState()", shell, "1onWill()", "notifyWillSetWidgetState");
     link_signal(sysui->object(), "2notifyDidSetWidgetState()", shell, "1onDid()", "notifyDidSetWidgetState");
     SystemUI_StartUpInfo st = sysui->requestGetStartUpInformation();
     LOG("[view] start-up info: resume=%u category=%u audio=%u", st.isResume, st.appCategory, st.audioPriority);
+    sound_other_place = st.appCategory == 3;
     sysui->requestSwitchImageOperationOnTile(true);
   }
   return shell;

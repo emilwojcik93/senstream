@@ -2,6 +2,9 @@
  * The app checks that list however it was installed: Homebrew only offers updates from the list an app came from. */
 #pragma once
 #include "jelly.h"
+#ifndef UPDATE_LIST
+#define UPDATE_LIST ""                                 /* none: the check is off, as in a fork that has no list of its own */
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif

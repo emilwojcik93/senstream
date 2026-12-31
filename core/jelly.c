@@ -2,16 +2,37 @@
 #include "jelly.h"
 
 /* ---- settings ---- */
-settings g_set = { "", "", "", "", "", 1, QUALITY_AUTO, 0, 0, 1, 0, 0, 1, "", 1, BACKING_VIDEO };
+settings g_set = { .check = 1, .quality = QUALITY_AUTO, .rate = 8000, .sound_rate = 2, .autoplay = 1, .hardware = 1, .sub_size = 1, .sub_edge = 1, .background = 1, .film_light = 60, .update_check = 1, .small_film = 1, .hush = 1, .display = 1, .backing = BACKING_VIDEO };
+const quality QUALITIES[QUALITY_COUNT] = { { 700, 480 }, { 1500, 736 }, { 3000, 736 }, { 4000, 1280 }, { 6000, 1280 }, { 8000, 1280 }, { 10000, 1280 }, { 12000, 1280 }, { 15000, 1280 }, { 0, 0 } };
+const int SOUND_RATES[SOUND_RATE_COUNT] = { 128, 192, 256, 320 };
+quality quality_now(int lower)
+{
+  if (g_set.quality == QUALITY_AUTO) return QUALITIES[!lower];
+  int hard = jelly_plane && !jelly_refused && g_set.hardware;
+  quality q = QUALITIES[!hard && g_set.quality > 2 && g_set.quality < QUALITY_COUNT - 1 ? 2 : g_set.quality];      /* the processor cannot do the higher ones: as the list shows it */
+  if (!q.kbit) { q.kbit = !hard && g_set.rate > 4000 ? 4000 : g_set.rate; q.width = q.kbit < 1000 ? 480 : q.kbit < 3500 || !hard ? 736 : 1280; }
+  return q;
+}
+tracks g_tracks;
+int jelly_plane;
+volatile int jelly_refused;
 const language LANGS[LANG_COUNT] = { { "", "", "" }, { "Swedish", "swe", "sv" }, { "English", "eng", "en" }, { "Norwegian", "nor", "nob" }, { "Danish", "dan", "da" },
-  { "Finnish", "fin", "fi" }, { "German", "ger", "deu" }, { "French", "fre", "fra" }, { "Spanish", "spa", "es" }, { "Italian", "ita", "it" } };
+  { "Finnish", "fin", "fi" }, { "German", "ger", "deu" }, { "French", "fre", "fra" }, { "Spanish", "spa", "es" }, { "Italian", "ita", "it" },
+  /* new ones only at the end: the settings keep the place in this list */
+  { "Polish", "pol", "pl" }, { "Czech", "cze", "ces" }, { "Slovak", "slo", "slk" }, { "Ukrainian", "ukr", "uk" }, { "Russian", "rus", "ru" }, { "Hungarian", "hun", "hu" }, { "Romanian", "rum", "ron" },
+  { "Dutch", "dut", "nld" }, { "Portuguese", "por", "pt" }, { "Greek", "gre", "ell" }, { "Turkish", "tur", "tr" }, { "Japanese", "jpn", "ja" }, { "Korean", "kor", "ko" }, { "Chinese", "chi", "zho" } };
 static const struct { const char *name; char *to; int cap; } texts[] = { { "address", g_set.address, sizeof g_set.address }, { "token", g_set.token, sizeof g_set.token },
   { "user", g_set.user, sizeof g_set.user }, { "name", g_set.name, sizeof g_set.name }, { "device", g_set.device, sizeof g_set.device },
   { "skip_update", g_set.skip_update, sizeof g_set.skip_update } };
 static const struct { const char *name; int *to, from, most; } numbers[] = { { "check_certificate", &g_set.check, 0, 1 },
-  { "quality", &g_set.quality, 0, QUALITY_AUTO }, { "sound_language", &g_set.sound_lang, 0, LANG_COUNT - 1 }, { "subtitles", &g_set.sub_lang, 0, LANG_COUNT - 1 },
-  { "autoplay", &g_set.autoplay, 0, 1 }, { "sound_delay", &g_set.delay, -300, 500 }, { "update_check", &g_set.update_check, 0, 1 },
-  { "display", &g_set.display, 0, 1 }, { "pause_when_backing", &g_set.backing, BACKING_NONE, BACKING_ALL } };
+  { "quality", &g_set.quality, 0, QUALITY_AUTO }, { "rate", &g_set.rate, RATE_LEAST, RATE_MOST }, { "sound_rate", &g_set.sound_rate, 0, SOUND_RATE_COUNT - 1 }, { "sound_language", &g_set.sound_lang, 0, LANG_COUNT - 1 }, { "subtitles", &g_set.sub_lang, 0, LANG_COUNT - 1 },
+  { "autoplay", &g_set.autoplay, 0, 1 }, { "sound_delay", &g_set.delay, -300, 500 }, { "hardware_decoder", &g_set.hardware, 0, 1 },
+  { "same_loudness", &g_set.level, 0, 1 }, { "night", &g_set.night, 0, 1 }, { "voices", &g_set.speech, 0, 2 }, { "less_hiss", &g_set.hiss, 0, 1 }, { "less_whistle", &g_set.whistle, 0, 1 },
+  { "subtitle_size", &g_set.sub_size, 0, 3 }, { "subtitle_colour", &g_set.sub_colour, 0, 9 }, { "subtitle_edge", &g_set.sub_edge, 0, 2 }, { "subtitle_back", &g_set.sub_back, 0, 2 }, { "subtitle_place", &g_set.sub_place, 0, 2 },
+  { "subtitle_delay", &g_set.sub_delay, -10000, 10000 }, { "subtitle_burn", &g_set.sub_burn, 0, 1 }, { "theme", &g_set.theme, 0, 7 },
+  { "library_sort", &g_set.lib_sort, 0, SORT_COUNT - 1 }, { "library_order", &g_set.lib_desc, 0, 1 }, { "remote", &g_set.remote, 0, 1 }, { "small_picture", &g_set.small_film, 0, 1 }, { "film_background", &g_set.film_back, 0, BACK_COUNT - 1 }, { "film_background_light", &g_set.film_light, 0, 100 }, { "play_in_background", &g_set.background, 0, 1 },
+  { "update_check", &g_set.update_check, 0, 1 }, { "while_driving", &g_set.drive_video, 0, 1 }, { "navigation_prompts", &g_set.hush, 0, 1 },
+  { "display", &g_set.display, 0, 1 }, { "detailed_log", &g_set.detail, 0, 1 }, { "pause_when_backing", &g_set.backing, BACKING_NONE, BACKING_ALL } };
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 login g_others[OTHERS];
 int g_other_count;
@@ -21,8 +42,12 @@ void settings_tell(void)
   server s;
   int ok = g_set.address[0] && server_parse(&s, g_set.address);
   os_log("[settings] server: %s, port %d, logged in %d, certificate check %d", !ok ? "none" : s.tls ? "https" : "http", ok ? s.port : 0, g_set.token[0] != 0, g_set.check);
-  os_log("[settings] quality %d of 0 to 2 (3: automatic), sound language %s, subtitles %s, next episode by itself %d, picture held back %d ms", g_set.quality,
-         g_set.sound_lang ? LANGS[g_set.sound_lang].code : "as it is", g_set.sub_lang ? LANGS[g_set.sub_lang].code : "none", g_set.autoplay, g_set.delay);
+  os_log("[settings] detailed log %d", g_set.detail);
+  quality q = quality_now(0);
+  os_log("[settings] sound: %d kbit/s, same loudness %d, night %d, voices %d, less hiss %d, less whistle %d; subtitles: size %d, colour %d, edge %d, back %d, place %d, %d ms later, drawn by the server %d; theme %d, around the film %d", SOUND_RATES[g_set.sound_rate],
+         g_set.level, g_set.night, g_set.speech, g_set.hiss, g_set.whistle, g_set.sub_size, g_set.sub_colour, g_set.sub_edge, g_set.sub_back, g_set.sub_place, g_set.sub_delay, g_set.sub_burn, g_set.theme, g_set.film_back);
+  os_log("[settings] quality %d (10: automatic): %d kbit/s, at most %d wide, sound language %s, subtitles %s, next episode by itself %d, picture held back %d ms, hardware decoder %s", g_set.quality, q.kbit, q.width,
+         g_set.sound_lang ? LANGS[g_set.sound_lang].code : "as it is", g_set.sub_lang ? LANGS[g_set.sub_lang].code : "none", g_set.autoplay, g_set.delay, !jelly_plane ? "not in this unit" : g_set.hardware ? "on" : "off");
 }
 void settings_save(void)
 {
@@ -33,11 +58,37 @@ void settings_save(void)
   for (int i = 0; i < g_other_count; i++) { login *o = &g_others[i]; n += fmt(t + n, (int)sizeof t - n, "other=%s\t%s\t%s\t%s\t%s\t%d\r\n", o->address, o->token, o->user, o->name, o->device, o->check); }
   if (!os_save("settings.txt", t, (u32)n)) os_log("[settings] cannot be saved");
 }
-static void new_device(char *d)                        /* each login has a DeviceId of its own: a new login with the same one ends the old */
+void unlike(u8 *p, u32 n)
+{
+  static u32 more;
+  u32 days, secs;
+  if (os_random(p, n)) return;
+  os_date(&days, &secs);
+  more += secs * 2654435761u ^ days;
+  for (u32 i = 0; i < n; i++) { more = more * 1103515245u + os_ticks() + 12345; p[i] = (u8)(more >> 16); }
+}
+const char *ident(void)
+{
+  static const char HEXES[] = "0123456789ABCDEF";
+  static char id[5];
+  if (id[0]) return id;
+  u32 n = 0;
+  u8 *t = os_load("id.txt", &n), r[4];
+  int ok = t && n == 4;
+  for (int i = 0; i < 4 && ok; i++) ok = (t[i] >= '0' && t[i] <= '9') || (t[i] >= 'A' && t[i] <= 'F');
+  if (!ok) unlike(r, sizeof r);
+  for (int i = 0; i < 4; i++) id[i] = ok ? (char)t[i] : HEXES[r[i] & 15];
+  if (t) os_free(t);
+  if (!ok) os_save("id.txt", id, 4);
+  return id;
+}
+/* Each login has a DeviceId of its own: a new login with the same one ends the old. It names the install; a login that is there keeps the one it has */
+static void new_device(char *d)
 {
   u8 r[12];
-  os_random(r, sizeof r);
-  for (int i = 0; i < 12; i++) fmt(d + 2 * i, 3, "%02x", (u32)r[i]);
+  unlike(r, sizeof r);
+  int n = fmt(d, 40, "senstream-%s-", ident());
+  for (int i = 0; i < 12; i++) fmt(d + n + 2 * i, 3, "%02x", (u32)r[i]);
 }
 static void read_other(login *o, char *v)              /* address, token, user, name, device and check, a tab between them */
 {
@@ -53,6 +104,7 @@ void settings_load(void)
 {
   u32 n = 0;
   char *t = (char *)os_load("settings.txt", &n), *p = t;
+  int ours = 0;                                        /* the original writes no sound_rate */
   while (p && *p) {
     char *v = p, *e;
     while (*v && *v != '=' && *v != '\n') v++;
@@ -63,12 +115,15 @@ void settings_load(void)
       *v++ = 0;
       for (int i = 0; i < COUNT(texts); i++) if (str_eq(p, texts[i].name)) str_copy(texts[i].to, texts[i].cap, v);
       for (int i = 0; i < COUNT(numbers); i++) if (str_eq(p, numbers[i].name)) { int k = str_int(v, *numbers[i].to); if (k >= numbers[i].from && k <= numbers[i].most) *numbers[i].to = k; }
+      ours |= str_eq(p, "sound_rate");
+      if (str_eq(p, "while_driving")) g_set.drive_video = str_eq(v, "1");      /* only the written 1 allows: anything else is blocked */
       if (str_eq(p, "other") && g_other_count < OTHERS) read_other(&g_others[g_other_count++], v);
     }
     if (!end) break;
     for (p = e + 1; *p == '\n' || *p == '\r'; ) p++;
   }
   os_free(t);
+  if (!ours && g_set.quality == 3) g_set.quality = QUALITY_AUTO;      /* the original's Automatic; 3 is 4 Mbit/s here */
   if (!g_set.device[0]) new_device(g_set.device);
 }
 
@@ -80,7 +135,7 @@ static void login_fail(const char *why) { os_log("[login] failed: %s", why); str
 int jelly_server(server *s) { int ok = server_parse(s, g_set.address); s->check = g_set.check; return ok; }
 static const char *jelly_auth(char *out, int cap)
 {
-  int n = fmt(out, cap, "Authorization: MediaBrowser Client=\"Senstream\", Device=\"Volvo\", DeviceId=\"%s\", Version=\"" APP_VERSION "\"", g_set.device);
+  int n = fmt(out, cap, "Authorization: MediaBrowser Client=\"Senstream\", Device=\"Senstream car %s\", DeviceId=\"%s\", Version=\"" APP_VERSION "\"", ident(), g_set.device);
   if (g_set.token[0]) n += fmt(out + n, cap - n, ", Token=\"%s\"", g_set.token);
   fmt(out + n, cap - n, "\r\n");
   return out;
@@ -109,11 +164,25 @@ static u8 *ask(http *h, const char *method, const char *path, const char *body, 
 }
 
 /* ---- reading an item ---- */
+static int json_tenths(jv v)                           /* -7.26 is -72; 0 also when there is none */
+{
+  const char *p = v.p;
+  int n = 0, minus = 0, point = 0;
+  if (!p) return 0;
+  if (p < v.end && *p == '-') { minus = 1; p++; }
+  for (; p < v.end && n < 100000 && point < 2; p++) {
+    if (*p == '.' && !point) point = 1;
+    else if (*p >= '0' && *p <= '9') { n = n * 10 + *p - '0'; if (point) point = 2; }
+    else break;
+  }
+  if (point < 2) n *= 10;
+  return minus ? -n : n;
+}
 static void read_item(item *i, jv o)
 {
   char t[40];
   static const struct { const char *name; int type; } types[] = { { "Movie", T_MOVIE }, { "Series", T_SERIES }, { "Season", T_SEASON }, { "Episode", T_EPISODE },
-    { "MusicAlbum", T_ALBUM }, { "MusicArtist", T_ARTIST }, { "Audio", T_SONG }, { "Folder", T_FOLDER }, { "CollectionFolder", T_FOLDER }, { "BoxSet", T_FOLDER }, { "Playlist", T_PLAYLIST } };
+    { "MusicAlbum", T_ALBUM }, { "MusicArtist", T_ARTIST }, { "Audio", T_SONG }, { "Folder", T_FOLDER }, { "CollectionFolder", T_FOLDER }, { "BoxSet", T_BOXSET }, { "Playlist", T_PLAYLIST }, { "Person", T_PERSON }, { "Genre", T_GENRE }, { "MusicGenre", T_GENRE } };
   memset(i, 0, sizeof *i);
   json_str(json_key(o, "Id"), i->id, sizeof i->id);
   json_str(json_key(o, "Name"), i->name, sizeof i->name);
@@ -129,6 +198,8 @@ static void read_item(item *i, jv o)
   jv u = json_key(o, "UserData");
   i->at = json_ticks(json_key(u, "PlaybackPositionTicks"));
   i->played = json_true(json_key(u, "Played"));
+  i->fav = json_true(json_key(u, "IsFavorite"));
+  i->unplayed = json_int(json_key(u, "UnplayedItemCount"), 0);
   json_str(json_key(json_key(o, "ImageTags"), "Primary"), i->tag, sizeof i->tag);
   if (i->tag[0]) str_copy(i->art, sizeof i->art, i->id);
   else {                                               /* a song has the picture of its album, an episode that of its series */
@@ -136,6 +207,7 @@ static void read_item(item *i, jv o)
     if (i->tag[0]) json_str(json_key(o, "AlbumId"), i->art, sizeof i->art);
     else { json_str(json_key(o, "SeriesPrimaryImageTag"), i->tag, sizeof i->tag); if (i->tag[0]) str_copy(i->art, sizeof i->art, i->series); }
   }
+  if (i->type == T_SONG) { i->gain = json_tenths(json_key(o, "NormalizationGain")); if (i->gain < -200 || i->gain > 120) i->gain = 0; }
   jv back = { 0, 0 };
   if (i->type == T_MOVIE && json_next(json_key(o, "BackdropImageTags"), &back)) json_str(back, i->wide, sizeof i->wide);
   int year = json_int(json_key(o, "ProductionYear"), 0);
@@ -187,31 +259,86 @@ static row *new_row(page *p, const char *title, int shape)
   r->shape = shape;
   return r;
 }
-static void keep_row(page *p, row *r) { if (r->count && p->rows < ROWS) p->rows++; else { os_free(r->items); r->items = 0; r->count = 0; } }
+static void keep_row(page *p, row *r)                 /* what is in p->rows is the window's to draw: a row is whole before it counts */
+{
+  if (r->count && p->rows < ROWS) { os_lock(LOCK_UI); p->rows++; os_unlock(LOCK_UI); }
+  else { os_free(r->items); r->items = 0; r->count = 0; }
+}
+static void publish(page *p) { os_lock(LOCK_UI); p->loaded = 1; os_unlock(LOCK_UI); }      /* what there is may be seen; more comes */
 
-/* ---- the pages ---- */
+/* names and ids of an answer's list, as choices; most: how many at most. A page gets its list once */
+static void take_list(page *p, jv list, const char *name, const char *number, int most)
+{
+  jv it = { 0, 0 };
+  int n = 0, k = 0;
+  while (n < most && json_next(list, &it)) n++;
+  if (!n || p->list) return;
+  choice *c = os_alloc((size_t)n * sizeof *c);
+  if (!c) return;
+  for (it.p = 0; k < n && json_next(list, &it); k++) {
+    json_str(json_key(it, "Id"), c[k].id, sizeof c[k].id);
+    json_str(json_key(it, name), c[k].name, sizeof c[k].name);
+    if (number) c[k].ms = str_eq(number, "StartPositionTicks") ? json_ticks(json_key(it, number)) : (u32)json_int(json_key(it, number), 0);
+  }
+  os_lock(LOCK_UI); p->list = c; p->list_count = n; os_unlock(LOCK_UI);
+}
+#define GENRES 80
+static int fetch_list(http *h, page *p, const char *path)      /* 0: the server does not answer */
+{
+  u8 *t = ask(h, "GET", path, 0, 0);
+  if (!t) return 0;
+  take_list(p, json_key(json((char *)t, (u32)strlen((char *)t)), "Items"), "Name", 0, GENRES);
+  os_free(t);
+  return 1;
+}
+
+static const struct { const char *name; int kind; } VIEWS[] = { { "movies", LIB_MOVIES }, { "tvshows", LIB_TV }, { "music", LIB_MUSIC }, { "homevideos", LIB_HOMEVIDEOS }, { "musicvideos", LIB_MUSICVIDEOS },
+  { "boxsets", LIB_BOXSETS }, { "playlists", LIB_PLAYLISTS }, { "", LIB_MIXED } };
+static int view_kind(jv o)                             /* -1: nothing that can be shown, as live TV and books */
+{
+  char t[24];
+  json_str(json_key(o, "CollectionType"), t, sizeof t);
+  for (int k = 0; k < COUNT(VIEWS); k++) if (str_eq(t, VIEWS[k].name)) return VIEWS[k].kind;
+  return -1;
+}
+/* the libraries themselves, as cards. From the answer that the rows of what is new need anyway */
+static void media_row(page *p, jv views)
+{
+  jv it = { 0, 0 };
+  int n = 0, k = 0;
+  while (json_next(views, &it)) n += view_kind(it) >= 0;
+  row *r = new_row(p, "My Media", SHAPE_WIDE);
+  if (!n || !(r->items = os_alloc((size_t)n * sizeof *r->items))) return;
+  for (it.p = 0; k < n && json_next(views, &it); ) {
+    int kind = view_kind(it);
+    if (kind < 0) continue;
+    item *i = &r->items[k++];
+    read_item(i, it);
+    i->type = T_LIBRARY; i->number = kind; i->playable = 0; i->sub[0] = 0; i->at = 0; i->played = 0;
+  }
+  r->count = r->total = r->cap = k;
+  keep_row(p, r);
+}
 static int fill_home(http *h, page *p)
 {
   char path[300];
+  u8 *t = ask(h, "GET", "/UserViews", 0, 0);
+  if (!t) return 0;
+  jv it = { 0, 0 }, views = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
+  media_row(p, views);
   row *r = new_row(p, "Continue Watching", SHAPE_WIDE);
-  if (into_row(h, r, "/UserItems/Resume?limit=12&mediaTypes=Video&enableTotalRecordCount=false" ART, "Items") < 0) return 0;
+  if (into_row(h, r, "/UserItems/Resume?limit=12&mediaTypes=Video&enableTotalRecordCount=false" ART, "Items") < 0) { os_free(t); return 0; }
   keep_row(p, r);
   r = new_row(p, "Next Up", SHAPE_WIDE);
   into_row(h, r, "/Shows/NextUp?limit=12&enableResumable=false&enableTotalRecordCount=false" ART, "Items");
   keep_row(p, r);
-  u8 *t = ask(h, "GET", "/UserViews", 0, 0);
-  if (!t) return 0;
-  jv it = { 0, 0 }, views = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
   /* films, series, music, then whatever else there is */
-  static const char *const order[] = { "movies", "tvshows", "music" };
-  for (int turn = 0; turn < 4; turn++) for (it.p = 0; json_next(views, &it); ) {
-    char kind[24], id[36], name[64];
-    int k = 0;
-    json_str(json_key(it, "CollectionType"), kind, sizeof kind);
-    while (k < 3 && !str_eq(kind, order[k])) k++;
-    if (k != turn || str_eq(kind, "livetv") || str_eq(kind, "books") || p->rows >= ROWS) continue;      /* full: new_row would take the last row's place */
+  for (int turn = 0; turn < 4; turn++) for (it.p = 0; !p->dropped && json_next(views, &it); ) {
+    char id[36], name[64];
+    int kind = view_kind(it), group = kind == LIB_MOVIES ? 0 : kind == LIB_TV ? 1 : kind == LIB_MUSIC ? 2 : 3;
+    if (kind < 0 || group != turn || p->rows >= ROWS) continue;      /* full: new_row would take the last row's place */
     json_str(json_key(it, "Id"), id, sizeof id); json_str(json_key(it, "Name"), name, sizeof name);
-    r = new_row(p, name, k == 2 || str_eq(kind, "playlists") ? SHAPE_SQUARE : SHAPE_TALL);
+    r = new_row(p, name, kind == LIB_MUSIC || kind == LIB_PLAYLISTS ? SHAPE_SQUARE : SHAPE_TALL);
     str_copy(r->parent, sizeof r->parent, id);
     fmt(path, sizeof path, "/Items/Latest?limit=16&parentId=%s" ART, id);
     into_row(h, r, path, "");
@@ -219,12 +346,12 @@ static int fill_home(http *h, page *p)
     keep_row(p, r);
   }
   os_free(t);
-  if (p->rows < ROWS) {                                /* starred in Jellyfin: last, so the libraries stay on the first screen. Only where there is room: */
-    r = new_row(p, "Favorites", SHAPE_TALL);            /* new_row on a full page would take the last row's place */
+  if (p->rows < ROWS && !p->dropped) {                 /* starred in Jellyfin: last, so the libraries stay on the first screen. Only where there is room: */
+    r = new_row(p, "Favorites", SHAPE_TALL);           /* new_row on a full page would take the last row's place */
     into_row(h, r, "/Items?filters=IsFavorite&recursive=true&includeItemTypes=Movie,Series&sortBy=SortName&limit=16&enableTotalRecordCount=false" ART, "Items");
     keep_row(p, r);
   }
-  if (p->rows < ROWS) {
+  if (p->rows < ROWS && !p->dropped) {
     r = new_row(p, "Favorite Music", SHAPE_SQUARE);
     into_row(h, r, "/Items?filters=IsFavorite&recursive=true&includeItemTypes=MusicAlbum,MusicArtist,Playlist&sortBy=SortName&limit=16&enableTotalRecordCount=false" ART, "Items");
     keep_row(p, r);
@@ -236,31 +363,117 @@ static int fill_grid(http *h, page *p)
 {
   char path[360];
   if (!p->rows) {
-    row *r = new_row(p, "", p->about.type == T_ARTIST || p->about.number == SHAPE_SQUARE ? SHAPE_SQUARE : SHAPE_TALL);
-    (void)r;
-    p->rows = 1;
+    int square = p->about.type == T_ARTIST || p->about.number == SHAPE_SQUARE;
+    new_row(p, "", square ? SHAPE_SQUARE : SHAPE_TALL);
+    os_lock(LOCK_UI); p->rows = 1; os_unlock(LOCK_UI);
   }
-  if (p->about.type == T_ARTIST) fmt(path, sizeof path, "/Items?albumArtistIds=%s&recursive=true&includeItemTypes=MusicAlbum&sortBy=ProductionYear,SortName&startIndex=%d&limit=%d" ART, p->about.id, p->r[0].count, PART);
-  else fmt(path, sizeof path, "/Items?parentId=%s&sortBy=IsFolder,SortName&startIndex=%d&limit=%d" ART, p->about.id, p->r[0].count, PART);
+  int at = p->r[0].count;
+  if (p->about.type == T_ARTIST) fmt(path, sizeof path, "/Items?albumArtistIds=%s&recursive=true&includeItemTypes=MusicAlbum&sortBy=ProductionYear,SortName&startIndex=%d&limit=%d" ART, p->about.id, at, PART);
+  else if (p->about.type == T_PERSON || p->about.type == T_GENRE) fmt(path, sizeof path, "/Items?%s=%s&recursive=true&includeItemTypes=Movie,Series&sortBy=SortName&startIndex=%d&limit=%d" ART, p->about.type == T_PERSON ? "personIds" : "genreIds", p->about.id, at, PART);
+  else fmt(path, sizeof path, "/Items?parentId=%s&sortBy=IsFolder,SortName&startIndex=%d&limit=%d" ART, p->about.id, at, PART);
   return into_row(h, &p->r[0], path, "Items") >= 0;
 }
+
+/* a library: filtered and sorted as p->v says, a part at a time */
+static void library_path(const page *p, char *path, int cap, int from)
+{
+  const libview *v = &p->v;
+  const char *id = p->about.id, *type = 0;
+  int n, folders = 0;
+  if (v->kind == LIB_TV && v->mode == MODE_THIRD) { fmt(path, cap, "/Shows/NextUp?parentId=%s&enableResumable=false&limit=100" ART, id); return; }
+  if (v->kind == LIB_MUSIC && v->mode == MUSIC_GENRES) { fmt(path, cap, "/Genres?parentId=%s&sortBy=SortName&startIndex=%d&limit=%d" ART, id, from, PART); return; }
+  if (v->kind == LIB_MUSIC && v->mode == MUSIC_ARTISTS) n = fmt(path, cap, "/Artists/AlbumArtists?parentId=%s", id);
+  else {
+    if (v->kind == LIB_MOVIES) type = v->mode ? "BoxSet" : "Movie";
+    else if (v->kind == LIB_TV) type = v->mode ? "Episode" : "Series";
+    else if (v->kind == LIB_MUSIC) type = v->mode == MUSIC_PLAYLISTS ? "Playlist" : v->mode == MUSIC_SONGS ? "Audio" : "MusicAlbum";
+    else if (v->kind == LIB_MUSICVIDEOS) type = "MusicVideo";
+    else if (v->kind == LIB_BOXSETS) type = "BoxSet";
+    else folders = 1;
+    /* collections and playlists are not inside the library they are listed with */
+    int anywhere = (v->kind == LIB_MOVIES && v->mode) || (v->kind == LIB_MUSIC && v->mode == MUSIC_PLAYLISTS);
+    n = fmt(path, cap, anywhere ? "/Items?recursive=true" : "/Items?parentId=%s", id);
+    if (type) n += fmt(path + n, cap - n, "%s&includeItemTypes=%s", anywhere ? "" : "&recursive=true", type);
+  }
+  static const char *const FILTERS[FILTER_COUNT] = { "", "IsUnplayed", "IsPlayed", "IsFavorite", "IsResumable" };
+  static const char *const SORTS[SORT_COUNT] = { "SortName", "DateCreated", "PremiereDate", "CommunityRating", "Runtime", "Random" };
+  if (v->filter) n += fmt(path + n, cap - n, "&filters=%s", FILTERS[v->filter]);
+  if (v->genre[0]) n += fmt(path + n, cap - n, "&genreIds=%s", v->genre);
+  if (v->letter == '#') n += fmt(path + n, cap - n, "&nameLessThan=A");
+  else if (v->letter) n += fmt(path + n, cap - n, "&nameStartsWith=%c", v->letter);
+  /* random: all in one go, as each question would mix them anew */
+  fmt(path + n, cap - n, "&sortBy=%s%s%s&sortOrder=%s&startIndex=%d&limit=%d" ART, folders ? "IsFolder," : "", SORTS[v->sort], v->sort == SORT_NAME ? "" : ",SortName",
+      v->desc ? "Descending" : "Ascending", from, v->sort == SORT_RANDOM ? 300 : PART);
+}
+static int fill_library(http *h, page *p)
+{
+  static char path[520];                               /* the worker's */
+  const libview *v = &p->v;
+  int songs = v->kind == LIB_MUSIC && v->mode == MUSIC_SONGS, first = !p->rows;
+  if (first) {
+    new_row(p, "", songs ? SHAPE_LIST : v->kind == LIB_MUSIC || v->kind == LIB_PLAYLISTS ? SHAPE_SQUARE : v->kind == LIB_TV && v->mode ? SHAPE_WIDE : SHAPE_TALL);
+    os_lock(LOCK_UI); p->rows = 1; os_unlock(LOCK_UI);
+  }
+  library_path(p, path, sizeof path, p->r[0].count);
+  if (into_row(h, &p->r[0], path, "Items") < 0) return 0;
+  if (v->sort == SORT_RANDOM || (v->kind == LIB_TV && v->mode == MODE_THIRD)) { os_lock(LOCK_UI); p->r[0].total = p->r[0].count; os_unlock(LOCK_UI); }
+  if (!first || p->list) return 1;
+  publish(p);                                          /* the genres are only for their button */
+  const char *type = v->kind == LIB_MOVIES ? "Movie" : v->kind == LIB_TV ? "Series" : v->kind == LIB_MUSIC ? "MusicAlbum" : 0;
+  if (type) { fmt(path, sizeof path, "/Genres?parentId=%s&includeItemTypes=%s&sortBy=SortName&enableTotalRecordCount=false", p->about.id, type); fetch_list(h, p, path); }
+  return 1;
+}
+
+static void read_facts(char *out, int cap, jv o)       /* "7.5/10   PG-13   Drama, Thriller" */
+{
+  int n = 0, rating = json_tenths(json_key(o, "CommunityRating")), k = 0;
+  char t[48];
+  jv it = { 0, 0 }, genres = json_key(o, "Genres");
+  out[0] = 0;
+  if (rating > 0) n += fmt(out, cap, "%d.%d/10   ", rating / 10, rating % 10);
+  json_str(json_key(o, "OfficialRating"), t, sizeof t);
+  if (t[0]) n += fmt(out + n, cap - n, "%s   ", t);
+  while (k < 3 && json_next(genres, &it)) { json_str(it, t, sizeof t); if (t[0]) n += fmt(out + n, cap - n, k++ ? ", %s" : "%s", t); }
+}
+
 static int fill_series(http *h, page *p)
 {
-  char path[300], season[36];
-  fmt(path, sizeof path, "/Shows/%s/Seasons?enableUserData=false", p->about.id);
+  static char path[300], text[900];                    /* the worker's */
+  static item now;
+  fmt(path, sizeof path, "/Items/%s", p->about.id);
   u8 *t = ask(h, "GET", path, 0, 0);
   if (!t) return 0;
-  jv it = { 0, 0 }, list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
-  while (json_next(list, &it) && p->rows < ROWS) {
-    char name[64];
-    json_str(json_key(it, "Id"), season, sizeof season); json_str(json_key(it, "Name"), name, sizeof name);
-    row *r = new_row(p, name, SHAPE_WIDE);
-    fmt(path, sizeof path, "/Shows/%s/Episodes?seasonId=%s&isMissing=false" ART, p->about.id, season);
-    into_row(h, r, path, "Items");
-    r->total = r->count;
-    keep_row(p, r);
-  }
+  jv o = json((char *)t, (u32)strlen((char *)t));
+  json_str(json_key(o, "Overview"), text, sizeof text);
+  read_item(&now, o);
+  os_lock(LOCK_UI);
+  memcpy(p->text, text, sizeof text); read_facts(p->facts, sizeof p->facts, o); p->about = now;
+  os_unlock(LOCK_UI);
   os_free(t);
+  fmt(path, sizeof path, "/Shows/%s/Seasons?enableUserData=false", p->about.id);
+  if (!(t = ask(h, "GET", path, 0, 0))) return 0;
+  take_list(p, json_key(json((char *)t, (u32)strlen((char *)t)), "Items"), "Name", "IndexNumber", 60);
+  os_free(t);
+  fmt(path, sizeof path, "/Shows/NextUp?seriesId=%s&limit=1" ART, p->about.id);
+  if ((t = ask(h, "GET", path, 0, 0))) {
+    jv it = { 0, 0 }, list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
+    if (json_next(list, &it)) { read_item(&now, it); os_lock(LOCK_UI); p->up = now; os_unlock(LOCK_UI); }
+    os_free(t);
+  }
+  if (!p->list_count) return 1;
+  int at = p->v.season - 1;
+  if (at < 0 || at >= p->list_count) {                 /* the season of what is next; else the first that is not the specials */
+    at = -1;
+    for (int k = 0; k < p->list_count; k++) if (p->up.id[0] && p->list[k].ms == (u32)p->up.season) at = k;
+    for (int k = 0; at < 0 && k < p->list_count; k++) if (p->list[k].ms) at = k;
+    if (at < 0) at = 0;
+  }
+  p->season = at;
+  row *r = new_row(p, p->list[at].name, SHAPE_WIDE);
+  fmt(path, sizeof path, "/Shows/%s/Episodes?seasonId=%s&isMissing=false" ART, p->about.id, p->list[at].id);
+  if (into_row(h, r, path, "Items") < 0) return 0;
+  r->total = r->count;
+  keep_row(p, r);
   return 1;
 }
 static int fill_album(http *h, page *p)
@@ -275,45 +488,98 @@ static int fill_album(http *h, page *p)
   return 1;
 }
 static int find_stream(jv streams, const char *type, int lang);
+static void read_track(track *t, jv o, int index, int sound)
+{
+  char codec[16], by[24];
+  int n = json_int(json_key(o, "Channels"), 0), rate = json_int(json_key(o, "BitRate"), 0) / 1000;
+  t->index = index;
+  t->text = json_true(json_key(o, "IsTextSubtitleStream"));
+  json_str(json_key(o, "DisplayTitle"), t->name, sizeof t->name);
+  json_str(json_key(o, "Language"), t->lang, sizeof t->lang);
+  json_str(json_key(o, "Codec"), codec, sizeof codec);
+  json_str(json_key(o, "Profile"), by, sizeof by);
+  for (char *c = codec; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+  if (sound) {
+    int k = fmt(t->about, sizeof t->about, "%s", str_find(by, "Atmos") >= 0 ? "Dolby Atmos" : str_find(by, "DTS") >= 0 ? by : codec);
+    if (n) k += fmt(t->about + k, (int)sizeof t->about - k, n > 5 ? ", %d.1" : n == 2 ? ", stereo" : ", %d channels", n > 5 ? n - 1 : n);
+    if (rate) fmt(t->about + k, (int)sizeof t->about - k, ", %d kbps", rate);
+  } else fmt(t->about, sizeof t->about, "%s%s%s", codec, json_true(json_key(o, "IsForced")) ? ", forced" : "", json_true(json_key(o, "IsExternal")) ? ", own file" : !t->text ? ", a picture" : "");
+}
+/* o: an item with its MediaStreams. What the settings ask for is picked, as playing without a pick would */
+static void read_tracks(tracks *t, jv o)
+{
+  jv streams = json_key(o, "MediaStreams"), it = { 0, 0 }, source = { 0, 0 };
+  int sound_lang = g_set.sound_lang ? find_stream(streams, "Audio", g_set.sound_lang) : -1, sub_lang = g_set.sub_lang ? find_stream(streams, "Subtitle", g_set.sub_lang) : -1;
+  if (sound_lang < 0 && json_next(json_key(o, "MediaSources"), &source)) sound_lang = json_int(json_key(source, "DefaultAudioStreamIndex"), -1);      /* the one the server plays when none is asked for */
+  memset(t, 0, sizeof *t);
+  t->sub_at = -1;
+  json_str(json_key(o, "Id"), t->id, sizeof t->id);
+  while (json_next(streams, &it)) {
+    char k[16];
+    int index = json_int(json_key(it, "Index"), -1), sound;
+    json_str(json_key(it, "Type"), k, sizeof k);
+    if (str_eq(k, "Video") && !t->video[0]) json_str(json_key(it, "DisplayTitle"), t->video, sizeof t->video);
+    if (index < 0 || !((sound = str_eq(k, "Audio")) || str_eq(k, "Subtitle"))) continue;
+    int *count = sound ? &t->sound_count : &t->sub_count, want = sound ? sound_lang : sub_lang;
+    int slot = *count < TRACKS ? (*count)++ : index == want ? TRACKS - 1 : -1;      /* full: the wanted one still gets the last place */
+    if (slot < 0) continue;
+    read_track(sound ? &t->sounds[slot] : &t->subs[slot], it, index, sound);
+    if (index == want) *(sound ? &t->sound_at : &t->sub_at) = slot;
+  }
+}
+#define PEOPLE 20
+static void people_row(page *p, jv list)               /* who is in it: actors first, as the server has them */
+{
+  jv it = { 0, 0 };
+  int n = 0, k = 0;
+  while (n < PEOPLE && json_next(list, &it)) n++;
+  row *r = new_row(p, "Cast and crew", SHAPE_TALL);
+  if (!n || !(r->items = os_alloc((size_t)n * sizeof *r->items))) return;
+  for (it.p = 0; k < n && json_next(list, &it); k++) {
+    item *i = &r->items[k];
+    json_str(json_key(it, "Id"), i->id, sizeof i->id);
+    json_str(json_key(it, "Name"), i->name, sizeof i->name);
+    json_str(json_key(it, "Role"), i->sub, sizeof i->sub);
+    if (!i->sub[0]) json_str(json_key(it, "Type"), i->sub, sizeof i->sub);
+    json_str(json_key(it, "PrimaryImageTag"), i->tag, sizeof i->tag);
+    if (i->tag[0]) str_copy(i->art, sizeof i->art, i->id);
+    i->type = T_PERSON;
+  }
+  r->count = r->total = r->cap = k;
+  keep_row(p, r);
+}
 static int fill_movie(http *h, page *p)
 {
-  char path[120];
+  char path[200];
   fmt(path, sizeof path, "/Items/%s", p->about.id);
   u8 *t = ask(h, "GET", path, 0, 0);
   if (!t) return 0;
   jv o = json((char *)t, (u32)strlen((char *)t));
   static char text[900];                               /* the worker's */
-  static page tracks;                                  /* only its tracks */
-  item now;
+  static tracks tr;
+  static item now;
   json_str(json_key(o, "Overview"), text, sizeof text);
   read_item(&now, o);
-  jv streams = json_key(o, "MediaStreams"), it = { 0, 0 }, source = { 0, 0 };
-  int sound_lang = g_set.sound_lang ? find_stream(streams, "Audio", g_set.sound_lang) : -1, sub_lang = g_set.sub_lang ? find_stream(streams, "Subtitle", g_set.sub_lang) : -1;
-  if (sound_lang < 0 && json_next(json_key(o, "MediaSources"), &source)) sound_lang = json_int(json_key(source, "DefaultAudioStreamIndex"), -1);      /* the one the server plays when none is asked for */
-  tracks.sound_count = tracks.sub_count = 0; tracks.sound_at = 0; tracks.sub_at = -1;
-  while (json_next(streams, &it)) {                    /* what the settings ask for is picked at first, as playing without a pick would */
-    char t[16];
-    int index = json_int(json_key(it, "Index"), -1), sound;
-    json_str(json_key(it, "Type"), t, sizeof t);
-    if (index < 0 || !((sound = str_eq(t, "Audio")) || str_eq(t, "Subtitle"))) continue;
-    int *count = sound ? &tracks.sound_count : &tracks.sub_count, want = sound ? sound_lang : sub_lang;
-    int slot = *count < 8 ? (*count)++ : index == want ? 7 : -1;      /* full: the wanted one still gets the last place */
-    if (slot < 0) continue;
-    if (sound) { tracks.sounds[slot].index = index; json_str(json_key(it, "DisplayTitle"), tracks.sounds[slot].name, sizeof tracks.sounds[0].name); if (index == want) tracks.sound_at = slot; }
-    else { tracks.subs[slot].index = index; json_str(json_key(it, "DisplayTitle"), tracks.subs[slot].name, sizeof tracks.subs[0].name); if (index == want) tracks.sub_at = slot; }
-  }
+  read_tracks(&tr, o);
+  take_list(p, json_key(o, "Chapters"), "Name", "StartPositionTicks", 100);
   os_lock(LOCK_UI);
-  memcpy(p->text, text, sizeof text); p->about = now;
+  memcpy(p->text, text, sizeof text); read_facts(p->facts, sizeof p->facts, o); p->about = now;
   if (p->loaded) {                                     /* filled again after playing: what was picked stays, each where it still is */
-    int was_sound = p->sound_count ? p->sounds[p->sound_at].index : -1, was_sub = p->sub_at < 0 ? -1 : p->subs[p->sub_at].index;
-    for (int k = 0; k < tracks.sound_count; k++) if (tracks.sounds[k].index == was_sound) tracks.sound_at = k;
-    if (p->sub_count && was_sub < 0) tracks.sub_at = -1;      /* Off stays off */
-    for (int k = 0; k < tracks.sub_count; k++) if (tracks.subs[k].index == was_sub) tracks.sub_at = k;
+    int was_sound = p->t.sound_count ? p->t.sounds[p->t.sound_at].index : -1, was_sub = p->t.sub_at < 0 ? -1 : p->t.subs[p->t.sub_at].index;
+    for (int k = 0; k < tr.sound_count; k++) if (tr.sounds[k].index == was_sound) tr.sound_at = k;
+    if (p->t.sub_count && was_sub < 0) tr.sub_at = -1;      /* Off stays off */
+    for (int k = 0; k < tr.sub_count; k++) if (tr.subs[k].index == was_sub) tr.sub_at = k;
   }
-  memcpy(p->sounds, tracks.sounds, sizeof tracks.sounds); memcpy(p->subs, tracks.subs, sizeof tracks.subs);
-  p->sound_count = tracks.sound_count; p->sub_count = tracks.sub_count; p->sound_at = tracks.sound_at; p->sub_at = tracks.sub_at;
+  p->t = tr;
   os_unlock(LOCK_UI);
+  int fresh = !p->loaded && !p->rows;                  /* filled again: the rows under it stay as they are */
+  if (fresh) people_row(p, json_key(o, "People"));
   os_free(t);
+  if (!fresh) return 1;
+  publish(p);
+  row *r = new_row(p, "More like this", SHAPE_TALL);
+  fmt(path, sizeof path, "/Items/%s/Similar?limit=12" ART, p->about.id);
+  if (p->rows < ROWS) { into_row(h, r, path, "Items"); r->total = r->count; keep_row(p, r); }
   return 1;
 }
 
@@ -330,10 +596,14 @@ static void url_text(char *out, int cap, const char *s)      /* s in a URL's que
 static int fill_search(http *h, page *p)               /* one question, then a row for each kind, in the order Jellyfin's own search has */
 {
   static const struct { int type, shape; const char *title; } KINDS[] = { { T_MOVIE, SHAPE_TALL, "Movies" }, { T_SERIES, SHAPE_TALL, "Shows" },
-    { T_EPISODE, SHAPE_WIDE, "Episodes" }, { T_ALBUM, SHAPE_SQUARE, "Albums" }, { T_ARTIST, SHAPE_SQUARE, "Artists" }, { T_SONG, SHAPE_SQUARE, "Songs" } };
-  char path[520], words[310];                          /* 99 bytes typed are at most 297 written as %XX, and the rest of the path is under 200 */
+    { T_EPISODE, SHAPE_WIDE, "Episodes" }, { T_ALBUM, SHAPE_SQUARE, "Albums" }, { T_ARTIST, SHAPE_SQUARE, "Artists" }, { T_SONG, SHAPE_SQUARE, "Songs" },
+    { T_BOXSET, SHAPE_TALL, "Collections" }, { T_PLAYLIST, SHAPE_SQUARE, "Playlists" } };
+  static char path[520], words[310];                   /* 99 bytes typed are at most 297 written as %XX, and the rest of the path is under 210 */
+  if (!p->about.name[0]) {                             /* nothing typed: the genres, to tap */
+    return fetch_list(h, p, "/Genres?includeItemTypes=Movie,Series&sortBy=SortName&enableTotalRecordCount=false");
+  }
   url_text(words, sizeof words, p->about.name);
-  fmt(path, sizeof path, "/Items?searchTerm=%s&recursive=true&includeItemTypes=Movie,Series,Episode,MusicAlbum,MusicArtist,Audio&limit=100" ART, words);
+  fmt(path, sizeof path, "/Items?searchTerm=%s&recursive=true&includeItemTypes=Movie,Series,Episode,MusicAlbum,MusicArtist,Audio,BoxSet,Playlist&limit=100" ART, words);
   u8 *t = ask(h, "GET", path, 0, 0);
   if (!t) return 0;
   jv list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items"), it = { 0, 0 };
@@ -350,10 +620,13 @@ static int fill_search(http *h, page *p)               /* one question, then a r
     keep_row(p, r);
   }
   os_free(t);
+  row *r = new_row(p, "People", SHAPE_TALL);           /* they are not among the items */
+  fmt(path, sizeof path, "/Persons?searchTerm=%s&limit=12" ART, words);
+  if (p->rows < ROWS && !p->dropped) { into_row(h, r, path, "Items"); r->total = r->count; keep_row(p, r); }
   return 1;
 }
 
-void page_free(page *p) { for (int i = 0; i < ROWS; i++) os_free(p->r[i].items); os_free(p); }
+void page_free(page *p) { for (int i = 0; i < ROWS; i++) os_free(p->r[i].items); os_free(p->list); os_free(p); }
 
 /* ---- the login ---- */
 volatile int login_switching;
@@ -426,6 +699,7 @@ static void connect_work(http *h, int mine)
   login_state = LOGIN_WORKING; login_code[0] = 0;
   if (!jelly_server(&s)) { login_fail("Please enter a valid address, for example https://jellyfin.example.com"); return; }
   g_set.token[0] = 0;
+  if (str_find(g_set.device, "senstream-") != 0) { os_lock(LOCK_LOGIN); new_device(g_set.device); os_unlock(LOCK_LOGIN); }      /* a new sign-in: named as this install */
   u8 *t = ask(h, "GET", "/System/Info/Public", 0, &status);
   if (!t) { login_fail(http_error(h)); return; }
   jv o = json((char *)t, (u32)strlen((char *)t));
@@ -484,7 +758,7 @@ static void password_work(http *h, char *name, char *password)
 }
 
 /* ---- the worker ---- */
-enum { JOB_FILL, JOB_CONNECT, JOB_PASSWORD, JOB_LOGOUT, JOB_REPORT, JOB_SWITCH, JOB_ADD, JOB_PLAYED };
+enum { JOB_FILL, JOB_CONNECT, JOB_PASSWORD, JOB_LOGOUT, JOB_REPORT, JOB_SWITCH, JOB_ADD, JOB_PLAYED, JOB_SEGMENTS };
 typedef struct { int what, gen; page *p; char text[640]; } job;      /* gen: login_gen when it was put */
 #define JOBS 16
 static job jobs[JOBS];
@@ -497,26 +771,53 @@ static void put_as(int what, page *p, const char *a, const char *b, int gen)
     j->what = what; j->p = p; j->gen = gen;
     str_copy(j->text, 256, a ? a : "");
     str_copy(j->text + 256, sizeof j->text - 256, b ? b : "");
-  } else { os_log("[jelly] too much to do at once, job %d is dropped", what); if (p) p->busy = 0; }
+  } else {
+    os_log("[jelly] too much to do at once, job %d is dropped", what);
+    if (p) { str_copy(p->error, sizeof p->error, "The server is slow to answer. Try again."); p->busy = 0; }      /* with Retry, not dots for ever */
+  }
   os_unlock(LOCK_JOBS);
 }
 static void put(int what, page *p, const char *a, const char *b) { put_as(what, p, a, b, login_gen); }
+
+segments g_segments;
+static void segments_work(http *h, const char *id)
+{
+  char path[160];
+  static segments got;                                 /* the worker's */
+  memset(&got, 0, sizeof got);
+  str_copy(got.id, sizeof got.id, id);
+  fmt(path, sizeof path, "/MediaSegments/%s?includeSegmentTypes=Intro&includeSegmentTypes=Outro", id);
+  u8 *t = ask(h, "GET", path, 0, 0);                   /* an older server has no such thing: then there is nothing to skip */
+  if (t) {
+    jv it = { 0, 0 }, list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
+    while (got.count < SEGMENTS && json_next(list, &it)) {
+      char type[16];
+      u32 from = json_ticks(json_key(it, "StartTicks")), to = json_ticks(json_key(it, "EndTicks"));
+      json_str(json_key(it, "Type"), type, sizeof type);
+      if (to <= from || (!str_eq(type, "Intro") && !str_eq(type, "Outro"))) continue;
+      got.s[got.count].from = from; got.s[got.count].till = to; got.s[got.count++].credits = str_eq(type, "Outro");
+    }
+    os_free(t);
+  }
+  os_log("[jelly] %d parts to skip", got.count);
+  os_lock(LOCK_UI); g_segments = got; os_unlock(LOCK_UI);
+}
 
 static void work(http *h, job *j)
 {
   if (j->what == JOB_FILL) {
     page *p = j->p;
-    static const char *const NAMES[] = { "home", "library", "series", "album", "film", "search" };
+    static const char *const NAMES[] = { "home", "folder", "series", "album", "film", "search", "library" };
     int ok = 1, things = 0;
     u32 t = os_ticks();
     p->error[0] = 0;
     if (!p->dropped) {
-      ok = p->fill == FILL_HOME ? fill_home(h, p) : p->fill == FILL_GRID ? fill_grid(h, p) : p->fill == FILL_SERIES ? fill_series(h, p) : p->fill == FILL_ALBUM ? fill_album(h, p) : p->fill == FILL_SEARCH ? fill_search(h, p) : fill_movie(h, p);
+      ok = p->fill == FILL_HOME ? fill_home(h, p) : p->fill == FILL_GRID ? fill_grid(h, p) : p->fill == FILL_SERIES ? fill_series(h, p) : p->fill == FILL_ALBUM ? fill_album(h, p) : p->fill == FILL_SEARCH ? fill_search(h, p) : p->fill == FILL_LIBRARY ? fill_library(h, p) : fill_movie(h, p);
       if (!ok) str_copy(p->error, sizeof p->error, http_error(h));
       for (int i = 0; i < p->rows; i++) things += p->r[i].count;
       os_log("[jelly] page %s: %s after %u ms, %d rows with %d things%s%s", NAMES[p->fill], ok ? "filled" : "failed", os_ticks() - t, p->rows, things, ok ? "" : ": ", ok ? "" : p->error);
     }
-    os_lock(LOCK_UI); p->loaded = ok || (p->fill == FILL_MOVIE && p->loaded); p->more = 0; p->busy = 0; os_unlock(LOCK_UI);
+    os_lock(LOCK_UI); p->loaded = ok || p->loaded; p->more = 0; p->busy = 0; os_unlock(LOCK_UI);
   } else if (j->what == JOB_CONNECT) connect_work(h, str_int(j->text, 0));
   else if (j->what == JOB_PASSWORD) password_work(h, j->text, j->text + 256);
   else if (j->what == JOB_REPORT) { if (j->gen == login_gen)      /* login_gen only changes on this thread: it cannot change before ask() is done */
@@ -524,6 +825,7 @@ static void work(http *h, job *j)
   else if (j->what == JOB_SWITCH) switch_work(str_int(j->text, -1));
   else if (j->what == JOB_ADD) add_work();
   else if (j->what == JOB_PLAYED) os_free(ask(h, j->text + 256, j->text, 0, 0));
+  else if (j->what == JOB_SEGMENTS) segments_work(h, j->text);
   else {
     os_free(ask(h, "POST", "/Sessions/Logout", 0, 0));
     os_lock(LOCK_LOGIN); g_set.token[0] = g_set.user[0] = g_set.name[0] = 0; login_gen++; os_unlock(LOCK_LOGIN);
@@ -576,6 +878,15 @@ void jelly_played(const item *i)
   put(JOB_PLAYED, 0, path, i->played ? "POST" : "DELETE");
 }
 
+void jelly_favourite(const item *i)
+{
+  char path[80];
+  if (!i->id[0]) return;
+  fmt(path, sizeof path, "/UserFavoriteItems/%s", i->id);
+  put(JOB_PLAYED, 0, path, i->fav ? "POST" : "DELETE");
+}
+void jelly_segments(const char *id) { put(JOB_SEGMENTS, 0, id, 0); }
+
 /* ---- streams ---- */
 static int find_stream(jv streams, const char *type, int lang)
 {
@@ -587,36 +898,61 @@ static int find_stream(jv streams, const char *type, int lang)
   }
   return -1;
 }
-int jelly_stream(http *h, const item *i, u32 from, const char *session, char *path, int cap)
+int jelly_stream(http *h, const item *i, u32 from, const char *session, char *path, int cap, int *subs)
 {
-  static const int rates[3] = { 700000, 1500000, 3000000 }, widths[3] = { 480, 736, 736 };
-  int n, quality = g_set.quality == QUALITY_AUTO ? i->lower ? 0 : 1 : g_set.quality;
+  /* For the unit's video plane: baseline, so no B-pictures, which its renderer cannot be told the time of */
+  int hard = jelly_plane && !jelly_refused && g_set.hardware, n;
+  quality q = quality_now(i->lower);
   char ticks[16];
+  static tracks tr;                                    /* the fetcher's */
+  *subs = -1;
   fmt(ticks, sizeof ticks, from ? "%u0000" : "0", from);
   if (i->playable == 2) {
-    fmt(path, cap, "/Audio/%s/stream.mp3?static=false&audioCodec=mp3&audioBitRate=192000&audioSampleRate=48000&maxAudioChannels=2&deviceId=%s&playSessionId=%s&startTimeTicks=%s", i->id, g_set.device, session, ticks);
+    fmt(path, cap, "/Audio/%s/stream.mp3?static=false&audioCodec=mp3&audioBitRate=%d&audioSampleRate=48000&maxAudioChannels=2&deviceId=%s&playSessionId=%s&startTimeTicks=%s", i->id, SOUND_RATES[g_set.sound_rate] * 1000, g_set.device, session, ticks);
+    os_lock(LOCK_UI); g_tracks.id[0] = 0; g_tracks.sound_count = g_tracks.sub_count = 0; os_unlock(LOCK_UI);
     return 1;
   }
-  n = fmt(path, cap, "/Videos/%s/stream.ts?static=false&mediaSourceId=%s&deviceId=%s&playSessionId=%s&videoCodec=h264&audioCodec=mp3&maxWidth=%d&maxHeight=832&videoBitRate=%d"
-          "&audioBitRate=128000&audioSampleRate=48000&maxAudioChannels=2&transcodingMaxAudioChannels=2&profile=main&level=31&maxFramerate=30&startTimeTicks=%s"
-          "&allowVideoStreamCopy=false&allowAudioStreamCopy=false&context=Streaming", i->id, i->id, g_set.device, session, widths[quality], rates[quality], ticks);
-  int sound = i->pick_sound > 0 ? i->pick_sound - 1 : -1, sub = i->pick_subs > 0 ? i->pick_subs - 1 : -1;
-  int by_lang = (!i->pick_sound && g_set.sound_lang) || (!i->pick_subs && g_set.sub_lang);
-  if (by_lang) {                                       /* the film's streams, for the language of the settings */
+  /* what is in the film: for the languages of the settings, and for the player's lists. Asked once: a seek begins a new stream of the same one */
+  static int asked_for = -1, first_sound, first_sub;
+  int wanted = g_set.sound_lang * LANG_COUNT + g_set.sub_lang;
+  if (!str_eq(tr.id, i->id) || asked_for != wanted) {
     char ask_for[100];
     fmt(ask_for, sizeof ask_for, "/Items/%s?fields=MediaStreams", i->id);
     u8 *t = ask(h, "GET", ask_for, 0, 0);
     if (!t) return 0;
-    jv streams = json_key(json((char *)t, (u32)strlen((char *)t)), "MediaStreams");
-    if (!i->pick_sound && g_set.sound_lang) sound = find_stream(streams, "Audio", g_set.sound_lang);
-    if (!i->pick_subs && g_set.sub_lang) sub = find_stream(streams, "Subtitle", g_set.sub_lang);
+    read_tracks(&tr, json((char *)t, (u32)strlen((char *)t)));
     os_free(t);
+    asked_for = wanted; first_sound = tr.sound_at; first_sub = tr.sub_at;
   }
-  os_log("[jelly] streams: sound %d, subtitles %d (picked: %d, %d)", sound, sub, i->pick_sound, i->pick_subs);
+  tr.sound_at = first_sound; tr.sub_at = first_sub;
+  int by_hand = i->pick_sound > 0 || g_set.sound_lang; /* else the server picks the sound */
+  if (i->pick_sound > 0) for (int k = 0; k < tr.sound_count; k++) if (tr.sounds[k].index == i->pick_sound - 1) tr.sound_at = k;
+  if (i->pick_subs) { tr.sub_at = -1; for (int k = 0; k < tr.sub_count; k++) if (tr.subs[k].index == i->pick_subs - 1) tr.sub_at = k; }
+  /* what was picked by hand for one episode goes for the next ones of the series, by its language: the numbers of the tracks differ */
+  static struct { char series[36], sound[8], subs[8]; int has_sound, has_subs; } hand;
+  if (i->series[0] && (i->pick_sound > 0 || i->pick_subs)) {
+    if (!str_eq(hand.series, i->series)) { memset(&hand, 0, sizeof hand); str_copy(hand.series, sizeof hand.series, i->series); }
+    if (i->pick_sound > 0 && tr.sound_count) { hand.has_sound = 1; str_copy(hand.sound, sizeof hand.sound, tr.sounds[tr.sound_at].lang); }
+    if (i->pick_subs) { hand.has_subs = 1; str_copy(hand.subs, sizeof hand.subs, tr.sub_at < 0 ? "" : tr.subs[tr.sub_at].lang); }
+  } else if (i->series[0] && str_eq(hand.series, i->series)) {
+    for (int k = 0; hand.has_sound && hand.sound[0] && k < tr.sound_count; k++) if (str_eq(tr.sounds[k].lang, hand.sound)) { tr.sound_at = k; by_hand = 1; break; }
+    if (hand.has_subs) { tr.sub_at = -1; for (int k = 0; hand.subs[0] && k < tr.sub_count; k++) if (str_eq(tr.subs[k].lang, hand.subs)) { tr.sub_at = k; break; } }
+  }
+  const track *sub = tr.sub_at < 0 ? 0 : &tr.subs[tr.sub_at];
+  int sound = by_hand && tr.sound_count ? tr.sounds[tr.sound_at].index : -1, burn = sub && (!sub->text || g_set.sub_burn);
+  os_lock(LOCK_UI); g_tracks = tr; os_unlock(LOCK_UI);
+  /* the level says how much a decoder must be ready for: 3.1 goes to 14 Mbit/s */
+  n = fmt(path, cap, "/Videos/%s/stream.ts?static=false&mediaSourceId=%s&deviceId=%s&playSessionId=%s&videoCodec=h264&audioCodec=mp3&maxWidth=%d&maxHeight=%d&videoBitRate=%d"
+          "&audioBitRate=%d&audioSampleRate=48000&maxAudioChannels=2&transcodingMaxAudioChannels=2&profile=%s&level=%d&maxFramerate=30&startTimeTicks=%s"
+          "&allowVideoStreamCopy=false&allowAudioStreamCopy=false&context=Streaming", i->id, i->id, g_set.device, session, q.width, q.width > 736 ? 720 : 832, q.kbit * 1000,
+          SOUND_RATES[g_set.sound_rate] * 1000, hard ? "baseline" : "main", q.kbit > 13000 ? 40 : 31, ticks);
+  os_log("[jelly] streams: sound %d, subtitles %d%s (picked: %d, %d); %d kbit/s, at most %d wide", sound, sub ? sub->index : -1, !sub ? "" : burn ? ", in the picture" : ", as text", i->pick_sound, i->pick_subs, q.kbit, q.width);
   if (sound >= 0) n += fmt(path + n, cap - n, "&audioStreamIndex=%d", sound);
-  if (sub >= 0) n += fmt(path + n, cap - n, "&subtitleStreamIndex=%d&subtitleMethod=Encode", sub);
+  if (burn) n += fmt(path + n, cap - n, "&subtitleStreamIndex=%d&subtitleMethod=Encode", sub->index);
+  else if (sub) *subs = sub->index;
   return 1;
 }
+int jelly_subs(char *path, int cap, const item *i, int index) { return fmt(path, cap, "/Videos/%s/%s/Subtitles/%d/0/Stream.srt", i->id, i->id, index); }
 int jelly_next(http *h, const item *after, item *next)
 {
   char path[200];
@@ -627,6 +963,42 @@ int jelly_next(http *h, const item *after, item *next)
   if (!t) return 0;
   jv it = { 0, 0 }, list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
   while (json_next(list, &it)) { read_item(next, it); if (!str_eq(next->id, after->id)) { found = 1; break; } }
+  os_free(t);
+  return found;
+}
+static int same_id(const char *a, const char *b)       /* with or without dashes, in either case */
+{
+  for (;; a++, b++) {
+    while (*a == '-') a++;
+    while (*b == '-') b++;
+    if (!*a || !*b) return !*a && !*b;
+    if ((*a | 32) != (*b | 32)) return 0;
+  }
+}
+int jelly_items(http *h, const char (*ids)[36], int count, item *out)
+{
+  char path[900];
+  if (count > 20) count = 20;
+  if (count <= 0) return 0;
+  int n = fmt(path, sizeof path, "/Items?ids=");
+  for (int k = 0; k < count; k++) n += fmt(path + n, (int)sizeof path - n, k ? ",%s" : "%s", ids[k]);
+  fmt(path + n, (int)sizeof path - n, ART);
+  u8 *t = ask(h, "GET", path, 0, 0);
+  if (!t) return -1;
+  jv list = json_key(json((char *)t, (u32)strlen((char *)t)), "Items");
+  int found = 0;
+  item one;
+  for (int k = 0; k < count; k++) {
+    jv it = { 0, 0 };
+    while (json_next(list, &it)) {
+      char id[40];
+      json_str(json_key(it, "Id"), id, sizeof id);
+      if (!same_id(id, ids[k])) continue;
+      read_item(&one, it);
+      out[found++] = one;
+      break;
+    }
+  }
   os_free(t);
   return found;
 }

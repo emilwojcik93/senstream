@@ -13,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static pthread_mutex_t locks[LOCKS] = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER };
+static pthread_mutex_t locks[LOCKS] = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER };
 static const char *root, *data;
 void host_folders(const char *project, const char *d) { root = strdup(project); data = strdup(d); signal(SIGPIPE, SIG_IGN); }
 u32 os_ticks(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u32)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
@@ -26,7 +26,8 @@ static void *run(void *p) { job j = *(job *)p; free(p); j.fn(j.arg); return 0; }
 void os_thread(const char *name, void (*fn)(void *), void *arg) { pthread_t t; job *j = malloc(sizeof *j); (void)name; j->fn = fn; j->arg = arg; pthread_create(&t, 0, run, j); pthread_detach(t); }
 void os_lock(int l) { pthread_mutex_lock(&locks[l]); }
 void os_unlock(int l) { pthread_mutex_unlock(&locks[l]); }
-void os_random(u8 *p, u32 n) { arc4random_buf(p, n); }
+int host_no_random;                                    /* for a test: 1, there are none */
+int os_random(u8 *p, u32 n) { if (host_no_random) { memset(p, 0, n); return 0; } arc4random_buf(p, n); return 1; }
 void os_date(u32 *days, u32 *secs) { time_t t = time(0); *days = (u32)(t / 86400 + 719528); *secs = (u32)(t % 86400); }
 static void where(char *to, size_t cap, const char *name) { snprintf(to, cap, "%s/%s", strncmp(name, "content/", 8) ? data : root, name); }
 u8 *os_load(const char *name, u32 *n)

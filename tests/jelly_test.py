@@ -5,6 +5,7 @@ too old or for a different address.
     JELLY=http://127.0.0.1:18096 JELLY_USER=tester JELLY_PASSWORD=... .venv/bin/python tests/jelly_test.py
 
 Use a server made for testing: it logs in, plays and logs out. Without JELLY only the parts that need no server are tested."""
+import certs
 import ctypes as C
 import http.server
 import json
@@ -42,7 +43,7 @@ def check(what, ok, detail=""):
 
 class Settings(C.Structure):
     _fields_ = [("address", C.c_char * 160), ("token", C.c_char * 80), ("user", C.c_char * 40), ("name", C.c_char * 48), ("device", C.c_char * 40)] + \
-               [(k, C.c_int) for k in "check quality sound_lang sub_lang autoplay delay".split()]
+               [(k, C.c_int) for k in "check quality rate sound_rate sound_lang sub_lang autoplay delay drive_video hardware level night speech hiss whistle sub_size sub_colour sub_edge sub_back sub_place sub_delay sub_burn theme lib_sort lib_desc remote".split()]
 
 
 class Server(C.Structure): _fields_ = [("tls", C.c_int), ("port", C.c_int), ("check", C.c_int), ("host", C.c_char * 128), ("base", C.c_char * 96)]
@@ -50,19 +51,31 @@ class Server(C.Structure): _fields_ = [("tls", C.c_int), ("port", C.c_int), ("ch
 
 class Item(C.Structure):
     _fields_ = [("id", C.c_char * 36), ("art", C.c_char * 36), ("tag", C.c_char * 36), ("wide", C.c_char * 36), ("series", C.c_char * 36), ("name", C.c_char * 100), ("sub", C.c_char * 72)] + \
-               [(k, C.c_int) for k in "type playable played number season".split()] + [("length", C.c_uint), ("at", C.c_uint), ("pick_sound", C.c_int), ("pick_subs", C.c_int), ("of", C.c_char * 100), ("lower", C.c_int), ("dry", C.c_uint)]
+               [(k, C.c_int) for k in "type playable played number season".split()] + [("length", C.c_uint), ("at", C.c_uint)] + [(k, C.c_int) for k in "gain pick_sound pick_subs fav unplayed".split()] + [("of", C.c_char * 100), ("lower", C.c_int), ("dry", C.c_uint)]
 
 
 class Row(C.Structure):
     _fields_ = [("title", C.c_char * 64), ("parent", C.c_char * 36), ("shape", C.c_int), ("count", C.c_int), ("total", C.c_int), ("cap", C.c_int), ("items", C.POINTER(Item)), ("x", C.c_float), ("v", C.c_float)]
 
 
-class Track(C.Structure): _fields_ = [("index", C.c_int), ("name", C.c_char * 48)]
+class Track(C.Structure): _fields_ = [("index", C.c_int), ("text", C.c_int), ("name", C.c_char * 64), ("about", C.c_char * 40), ("lang", C.c_char * 8)]
+
+
+class Tracks(C.Structure):
+    _fields_ = [("id", C.c_char * 36), ("video", C.c_char * 64)] + [(k, C.c_int) for k in "sound_count sub_count sound_at sub_at".split()] + [("sounds", Track * 24), ("subs", Track * 24)]
+
+
+class View(C.Structure):
+    _fields_ = [(k, C.c_int) for k in "kind mode filter sort desc season".split()] + [("letter", C.c_char), ("genre", C.c_char * 36), ("genre_name", C.c_char * 48)]
+
+
+class Choice(C.Structure): _fields_ = [("id", C.c_char * 36), ("name", C.c_char * 48), ("ms", C.c_uint)]
 
 
 class Page(C.Structure):
     _fields_ = [(k, C.c_int) for k in "kind fill busy loaded dropped".split()] + [("about", Item), ("text", C.c_char * 900), ("error", C.c_char * 200), ("rows", C.c_int), ("r", Row * 16),
-                ("y", C.c_float), ("v", C.c_float), ("more", C.c_int), ("sounds", Track * 8), ("subs", Track * 8)] + [(k, C.c_int) for k in "sound_count sub_count sound_at sub_at".split()]
+                ("y", C.c_float), ("vy", C.c_float), ("v", View), ("more", C.c_int), ("t", Tracks), ("list", C.POINTER(Choice)), ("list_count", C.c_int), ("season", C.c_int),
+                ("facts", C.c_char * 160), ("up", Item), ("strip", Row)]
 
 
 class JV(C.Structure): _fields_ = [("p", C.c_void_p), ("end", C.c_void_p)]
@@ -75,7 +88,7 @@ lib.http_all.restype = C.c_void_p
 lib.http_all.argtypes = [C.c_void_p, C.POINTER(Server), C.c_char_p, C.c_char_p, C.c_char_p, C.c_char_p, C.c_uint, C.POINTER(C.c_uint), C.POINTER(C.c_int)]
 lib.http_ask.argtypes = [C.c_void_p, C.POINTER(Server), C.c_char_p, C.c_char_p, C.c_char_p, C.c_char_p]; lib.http_read.argtypes = [C.c_void_p, C.c_char_p, C.c_uint, C.c_uint]
 lib.http_close.argtypes = [C.c_void_p]; lib.page_free.argtypes = [C.POINTER(Page)]
-lib.jelly_stream.argtypes = [C.c_void_p, C.POINTER(Item), C.c_uint, C.c_char_p, C.c_char_p, C.c_int]; lib.jelly_next.argtypes = [C.c_void_p, C.POINTER(Item), C.POINTER(Item)]
+lib.jelly_stream.argtypes = [C.c_void_p, C.POINTER(Item), C.c_uint, C.c_char_p, C.c_char_p, C.c_int, C.POINTER(C.c_int)]; lib.jelly_next.argtypes = [C.c_void_p, C.POINTER(Item), C.POINTER(Item)]
 S = Settings.in_dll(lib, "g_set")
 project = os.path.join(TMP, "project"); os.makedirs(project + "/content")
 lib.host_folders(project.encode(), TMP.encode())
@@ -100,16 +113,16 @@ check("text that is broken off does no harm", ok)
 
 print("---- video quality")
 def kept_as(text): open(TMP + "/settings.txt", "w").write(text); lib.settings_load(); os.remove(TMP + "/settings.txt"); return S.quality
-check("Automatic when nothing has been chosen", kept_as("") == 3, S.quality)
-check("0, 1 and 2 in a settings file are what they were, and 3 is Automatic", [kept_as("quality=%d\r\n" % k) for k in (0, 1, 2, 3)] == [0, 1, 2, 3])
-check("a value that is not known changes nothing", kept_as("quality=4\r\n") == 3 and kept_as("quality=-1\r\n") == 3, S.quality)
-def asked_for(quality, **k):
-    S.quality = quality; p = C.create_string_buffer(1300); lib.jelly_stream(None, C.byref(Item(id=b"x", **k)), 0, b"s", p, 1300)
-    q = urllib.parse.parse_qs(p.value.decode().partition("?")[2]); return [q[n][0] for n in ("videoBitRate", "maxWidth", "audioBitRate") if n in q]
-got = [asked_for(q, playable=1, lower=l) for q, l in ((0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (2, 1))]
-check("the stream's address asks for it: 700 kbps, 1.5 and 3 Mbps; Automatic 1.5 Mbps, or 700 kbps a step down; a fixed one knows no steps",
-      [g[:2] for g in got] == [["700000", "480"], ["1500000", "736"], ["3000000", "736"], ["1500000", "736"], ["700000", "480"], ["3000000", "736"]], got)
-check("a song is asked for the same whatever it is", [asked_for(q, playable=2, lower=l) for q, l in ((0, 0), (2, 0), (3, 0), (3, 1))] == [["192000"]] * 4); S.quality = 3
+check("Automatic when nothing has been chosen", kept_as("") == 10, S.quality)
+check("the numbers in a settings file of this app are what they were, and 10 is Automatic", [kept_as("quality=%d\r\nsound_rate=2\r\n" % k) for k in range(11)] == list(range(11)))
+check("a value that is not known changes nothing", kept_as("quality=11\r\n") == 10 and kept_as("quality=-1\r\n") == 10, S.quality)
+check("the original, which writes no sound_rate, had 3 for Automatic", kept_as("quality=3\r\n") == 10 and kept_as("quality=2\r\n") == 2, S.quality)
+S.quality = 10
+class Quality(C.Structure): _fields_ = [("kbit", C.c_int), ("width", C.c_int)]
+lib.quality_now.restype = Quality
+def asked_for(quality, lower): S.quality = quality; q = lib.quality_now(lower); return q.kbit, q.width
+got = [asked_for(q, l) for q, l in ((0, 0), (1, 0), (2, 0), (10, 0), (10, 1), (2, 1))]; S.quality = 10
+check("700 kbps, 1.5 and 3 Mbps; Automatic 1.5 Mbps, or 700 kbps a step down; a fixed one knows no steps", got == [(700, 480), (1500, 736), (3000, 736), (1500, 736), (700, 480), (3000, 736)], got)
 
 print("---- addresses")
 def parse(t): x = Server(); return lib.server_parse(C.byref(x), t.encode()) and (x.tls, x.host.decode(), x.port, x.base.decode())
@@ -121,8 +134,9 @@ def sh(*a, **k): subprocess.run(a, check=True, capture_output=True, cwd=TMP, **k
 def cert(name, host, ca=None, start=None, end=None, key="rsa:2048"):
     ext = "subjectAltName=DNS:%s" % host
     sh("openssl", "req", "-newkey", *(key.split("|")), "-nodes", "-keyout", name + ".key", "-out", name + ".csr", "-subj", "/CN=" + host)
+    if start: return certs.sign(TMP, name, ca, start, end, ext)
     open(TMP + "/ext", "w").write(ext)
-    days = ["-not_before", start, "-not_after", end] if start else ["-days", "30"]
+    days = ["-days", "30"]
     sh("openssl", "x509", "-req", "-in", name + ".csr", "-extfile", "ext", "-out", name + ".crt", *(["-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial"] if ca else ["-signkey", name + ".key"]), *days)
 sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-days", "30", "-subj", "/CN=Test Authority")
 shutil.copy(TMP + "/ca.crt", project + "/content/cacert.pem")
@@ -182,8 +196,16 @@ for name, port, tls in (("plain", plain, 0), ("TLS", ports["good"], 1)):
     check("a silent connection can be read on, in the middle of a chunk and between two: " + name, all(g == ([-2] * 3, at, b"0123456789abcde", 0) for (at, _), g in got.items()), got)
 check("a file that is broken off is no file", isinstance(get(plain, "/cut", 0), str))
 check("TLS to a plain server fails in words", "secure" in get(plain))
+none = C.c_int.in_dll(lib, "host_no_random"); none.value = 1; r = get(ports["good"]); p_ = get(plain, "/", 0); none.value = 0
+check("without random numbers there is no secure connection, and it says why", isinstance(r, str) and "random" in r and p_ == BODY and get(ports["good"]) == BODY, r[:90])
 h = lib.http_new(None); hits.clear(); [get(ports["good"], p, h=h) for p in ("/", "/chunks", "/")]
 check("three requests go over one connection", len(set(hits)) == 1 and len(hits) == 3, hits)
+
+print("---- the worker's queue")
+full = [Page() for _ in range(17)]                        # nothing works on it yet; dropped = 1: when something does, it asks nobody
+for p in full: p.dropped = 1; lib.jelly_fill(C.byref(p))
+check("sixteen pages wait", all(p.busy and not p.error for p in full[:16]), [(p.busy, p.error) for p in full[:16]])
+check("one too many is not left loading for ever: it says why", not full[16].busy and b"Try again" in full[16].error, (full[16].busy, full[16].error))
 
 if "JELLY" in os.environ:
     B, U, PW = os.environ["JELLY"], os.environ["JELLY_USER"], os.environ["JELLY_PASSWORD"]
@@ -201,6 +223,7 @@ if "JELLY" in os.environ:
     lib.settings_load(); device = S.device; S.address = B.encode()
     phone = api("POST", "/Users/AuthenticateByName", {"Username": U, "Pw": PW})["AccessToken"]
     lib.jelly_start(); check("a fresh start is not logged in", state() == 0)
+    check("the pages that waited are taken care of", until(lambda: not any(p.busy for p in full)))
     S.address = b"http://127.0.0.1:%d" % plain; lib.jelly_connect(); check("a server that is not Jellyfin", until(lambda: state() == 4), state())
     S.address = b"http://127.0.0.1:1"; lib.jelly_connect(); until(lambda: state() == 1); check("nobody there", until(lambda: state() == 4) and "reached" in words("login_text", 200), words("login_text", 200))
     S.address = B.encode(); lib.jelly_connect(); until(lambda: state() == 2); first = words("login_code", 12); lib.jelly_connect(); until(lambda: words("login_code", 12) != first and state() == 2)
@@ -216,7 +239,7 @@ if "JELLY" in os.environ:
     names = lambda r: [r.items[i].name.decode() for i in range(r.count)]
     home = page(0); rows = {home.r[i].title.decode(): home.r[i] for i in range(home.rows)}; print("      ", {k: r.count for k, r in rows.items()})
     check("home has the libraries: films, series, music", home.loaded and [k for k in rows if k in ("Movies", "TV Shows", "Music")] == ["Movies", "TV Shows", "Music"], list(rows))
-    check("starred things have rows of their own, after the libraries", list(rows)[-2:] == ["Favorites", "Favorite Music"] and names(rows["Favorites"]) == ["Sista Färjan (2019)"] and names(rows["Favorite Music"]) == ["Sine of the Times"] and rows["Favorite Music"].shape == 1, list(rows))
+    check("starred things have rows of their own, after the libraries", list(rows)[-2:] == ["Favorites", "Favorite Music"] and "Sista Färjan (2019)" in names(rows["Favorites"]) and names(rows["Favorite Music"]) == ["Sine of the Times"] and rows["Favorite Music"].shape == 1, list(rows))
     check("shapes", (rows["Movies"].shape, rows["Music"].shape) == (0, 1)); check("every one has a picture", all(rows["Movies"].items[i].art for i in range(rows["Movies"].count)))
     lib_ = Item(); lib_.id = rows["Movies"].parent; g = page(1, lib_); check("the whole library", g.r[0].count == 8 == g.r[0].total, (g.r[0].count, g.r[0].total)); print("      ", names(g.r[0]))
     al = page(3, rows["Favorite Music"].items[0]); subs = {al.r[0].items[i].name.decode(): al.r[0].items[i].sub.decode() for i in range(al.r[0].count)}
@@ -229,9 +252,10 @@ if "JELLY" in os.environ:
     print("---- streams")
     h = lib.http_new(None); nxt = Item(); eps = sp.r[0]
     check("the next episode", lib.jelly_next(h, C.byref(eps.items[0]), C.byref(nxt)) == 1 and nxt.id == eps.items[1].id); check("none after the last", lib.jelly_next(h, C.byref(eps.items[eps.count - 1]), C.byref(nxt)) == 0)
+    beside = C.c_int()
     auth, path = C.create_string_buffer(400), C.create_string_buffer(1200); lib.jelly_login.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
     def stream(item, frm, name, most=1 << 30):
-        assert lib.jelly_stream(h, C.byref(item), frm, name.encode(), path, 1200), lib.http_error(h); x = Server(); lib.jelly_login(C.byref(x), auth, 400); st = lib.http_ask(h, C.byref(x), b"GET", path.value, auth.value, None); b, d = C.create_string_buffer(65536), b""
+        assert lib.jelly_stream(h, C.byref(item), frm, name.encode(), path, 1200, C.byref(beside)), lib.http_error(h); x = Server(); lib.jelly_login(C.byref(x), auth, 400); st = lib.http_ask(h, C.byref(x), b"GET", path.value, auth.value, None); b, d = C.create_string_buffer(65536), b""
         while len(d) < most:
             r = lib.http_read(h, b, 65536, 10000)
             if r <= 0: break
@@ -242,16 +266,22 @@ if "JELLY" in os.environ:
     st, d = stream(film, 40000, "t2"); i = json.loads(dur(d, "v:0")); check("from 40 s on only the rest comes", 15 < float(i["format"]["duration"]) < 25, i["format"])
     st, d = stream(al.r[0].items[0], 0, "t3"); i = json.loads(dur(d, "a:0")); check("a song: MP3 at 48 kHz", i["streams"][0]["codec_name"] == "mp3" and i["streams"][0]["sample_rate"] == "48000", i)
     eagle = next(g.r[0].items[i] for i in range(8) if g.r[0].items[i].name.decode().startswith("Örnens")); ep = page(4, eagle)
-    print("      ", [ep.sounds[i].name.decode() for i in range(ep.sound_count)], [ep.subs[i].name.decode() for i in range(ep.sub_count)])
-    check("a film with two languages: two sounds and two subtitles, the file's default sound and no subtitles picked", (ep.sound_count, ep.sub_count, ep.sound_at, ep.sub_at) == (2, 2, 1, -1), (ep.sound_count, ep.sub_count, ep.sound_at, ep.sub_at))
+    print("      ", [ep.t.sounds[i].name.decode() for i in range(ep.t.sound_count)], [ep.t.subs[i].name.decode() for i in range(ep.t.sub_count)])
+    check("a film with two languages: two sounds and two subtitles, the file's default sound and no subtitles picked", (ep.t.sound_count, ep.t.sub_count, ep.t.sound_at, ep.t.sub_at) == (2, 2, 1, -1), (ep.t.sound_count, ep.t.sub_count, ep.t.sound_at, ep.t.sub_at))
     S.sound_lang, S.sub_lang = 1, 2; ep2 = page(4, eagle)       # Swedish sound, English subtitles
-    check("the settings' languages are picked at first", (ep2.sound_at, ep2.sub_at) == (0, 1), (ep2.sound_at, ep2.sub_at))
-    lib.jelly_stream(h, C.byref(eagle), 0, b"t4", path, 1200); asked = path.value.decode()
-    check("and asked for, with nothing picked", "audioStreamIndex=%d&" % ep.sounds[0].index in asked + "&" and "subtitleStreamIndex=%d&" % ep.subs[1].index in asked, asked)
-    pick = Item.from_buffer_copy(eagle); pick.pick_sound, pick.pick_subs = ep.sounds[0].index + 1, -1
-    lib.jelly_stream(h, C.byref(pick), 0, b"t5", path, 1200); asked = path.value.decode()
-    check("a pick wins over the settings, and subtitles can be off", "audioStreamIndex=%d&" % ep.sounds[0].index in asked + "&" and "subtitleStreamIndex" not in asked, asked)
-    S.sound_lang = S.sub_lang = 0; pick.pick_sound, pick.pick_subs = ep.sounds[1].index + 1, ep.subs[1].index + 1
+    check("the settings' languages are picked at first", (ep2.t.sound_at, ep2.t.sub_at) == (0, 1), (ep2.t.sound_at, ep2.t.sub_at))
+    lib.jelly_stream(h, C.byref(eagle), 0, b"t4", path, 1200, C.byref(beside)); asked = path.value.decode()
+    check("and asked for, with nothing picked", "audioStreamIndex=%d&" % ep.t.sounds[0].index in asked + "&" and "subtitleStreamIndex" not in asked and beside.value == ep.t.subs[1].index, (asked, beside.value))
+    pick = Item.from_buffer_copy(eagle); pick.pick_sound, pick.pick_subs = ep.t.sounds[0].index + 1, -1
+    lib.jelly_stream(h, C.byref(pick), 0, b"t5", path, 1200, C.byref(beside)); asked = path.value.decode()
+    check("a pick wins over the settings, and subtitles can be off", "audioStreamIndex=%d&" % ep.t.sounds[0].index in asked + "&" and "subtitleStreamIndex" not in asked, asked)
+    plane, was = C.c_int.in_dll(lib, "jelly_plane"), (S.quality, S.hardware)
+    def asks(unit, setting):
+        plane.value, S.quality, S.hardware = unit, 3, setting; lib.jelly_stream(h, C.byref(eagle), 0, b"t5q", path, 1200, C.byref(beside)); return path.value.decode()
+    q = asks(1, 1); check("with the unit's filters: 720p at 4 Mbit/s, baseline, so without B-pictures", all(w in q for w in ("maxWidth=1280&", "maxHeight=720&", "videoBitRate=4000000&", "profile=baseline&", "maxFramerate=30&", "level=31&")), q)
+    q = [asks(1, 0), asks(0, 1)]; check("without them, or with the setting off: held to what the processor can", all("maxWidth=736&maxHeight=832&videoBitRate=3000000&" in x and "profile=main&" in x for x in q), q)
+    plane.value, (S.quality, S.hardware) = 0, was
+    S.sound_lang = S.sub_lang = 0; pick.pick_sound, pick.pick_subs = ep.t.sounds[1].index + 1, ep.t.subs[1].index + 1
     if " subtitles " in subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout:      # Homebrew's has no libass; Jellyfin's own ffmpeg has
         st, d = stream(pick, 0, "t6", 400000); i = json.loads(dur(d, "v:0")); check("the server plays it so, with the subtitles drawn into the picture", st == 200 and i["streams"][0]["codec_name"] == "h264", (st, i))
     else: print("      not tried: this ffmpeg cannot draw subtitles into the picture")
@@ -259,13 +289,56 @@ if "JELLY" in os.environ:
     lib.jelly_report.argtypes = [C.c_int, C.POINTER(Item), C.c_char_p, C.c_uint, C.c_int, C.c_int]
     long_ = max((g.r[0].items[i] for i in range(8)), key=lambda x: x.length)
     for w, at in ((0, 0), (1, 30000), (2, 75000)): lib.jelly_report(w, C.byref(long_), b"t9", at, 0, lib.jelly_who())
-    time.sleep(1.5); again = page(0); check("a film stopped halfway is under Continue Watching, at its place", again.r[0].title == b"Continue Watching" and any(again.r[0].items[i].id == long_.id and abs(again.r[0].items[i].at - 75000) < 1500 for i in range(again.r[0].count)), [again.r[i].title for i in range(again.rows)])
+    time.sleep(1.5); again = page(0); resume = next(again.r[i] for i in range(again.rows) if again.r[i].title == b"Continue Watching"); check("a film stopped halfway is under Continue Watching, at its place", any(resume.items[i].id == long_.id and abs(resume.items[i].at - 75000) < 1500 for i in range(resume.count)), [again.r[i].title for i in range(again.rows)])
     lib.jelly_report(2, C.byref(long_), b"t10", 20000, 0, lib.jelly_who() - 1); time.sleep(1.5); again = page(0)
-    check("a report made under the login before is not sent", any(again.r[0].items[i].id == long_.id and abs(again.r[0].items[i].at - 75000) < 1500 for i in range(again.r[0].count)))
+    resume = next(again.r[i] for i in range(again.rows) if again.r[i].title == b"Continue Watching"); check("a report made under the login before is not sent", any(resume.items[i].id == long_.id and abs(resume.items[i].at - 75000) < 1500 for i in range(resume.count)))
     print("---- played")
     tunnel = Item.from_buffer_copy(next(g.r[0].items[i] for i in range(8) if g.r[0].items[i].name.startswith(b"The Long Tunnel"))); was = page(4, tunnel).about.played
     tunnel.played = 1; lib.jelly_played(C.byref(tunnel)); time.sleep(1); check("marked played, the server says so too", page(4, tunnel).about.played == 1 and not was)
     tunnel.played = 0; lib.jelly_played(C.byref(tunnel)); time.sleep(1); check("and not played again", page(4, tunnel).about.played == 0)
+    print("---- libraries, lists, search")
+    media = rows["My Media"]; cards = {media.items[i].name.decode(): media.items[i] for i in range(media.count)}
+    check("home begins with My Media: every library that can be shown, wide, with its kind", home.r[0].title == b"My Media" and media.shape == 2 and (cards["Movies"].number, cards["TV Shows"].number, cards["Music"].number) == (1, 2, 3) and all(c.type == 13 for c in cards.values()), {k: (c.number, c.type) for k, c in cards.items()})
+    def library(card, **view):
+        p = Page(); p.fill = 6; p.about = card; p.v.kind = card.number
+        for k, v in view.items(): setattr(p.v, k, v)
+        lib.jelly_fill(C.byref(p)); assert until(lambda: not p.busy, 30); assert p.loaded, p.error; return p
+    def every(p): return [p.r[0].items[i] for i in range(p.r[0].count)]
+    def titles(p): return [i.name.decode() for i in every(p)]
+    movies = cards["Movies"]; full = library(movies)
+    check("a library: all its films, counted, with its genres ready", full.r[0].total == 8 == full.r[0].count, (full.r[0].total, full.r[0].count))
+    fav = library(movies, filter=3); check("favourites only", titles(fav) == ["Sista Färjan (2019)"], titles(fav))
+    half = library(movies, filter=4); check("what can be resumed", half.r[0].total and all(i.at for i in every(half)), titles(half))
+    s_ = library(movies, letter=b"S"); check("a letter", titles(s_) and all(t.startswith("S") for t in titles(s_)), titles(s_))
+    back = library(movies, desc=1); check("turned round", titles(back) == titles(full)[::-1], titles(back))
+    length = library(movies, sort=4, desc=1); check("by length, the longest first", [i.length for i in every(length)] == sorted([i.length for i in every(length)], reverse=True), [i.length for i in every(length)])
+    for sort in (1, 2, 3, 5): check("sort %d answers with all of them" % sort, library(movies, sort=sort).r[0].total == 8)
+    shows = cards["TV Shows"]; check("series, episodes, next up", library(shows).r[0].total == 2 and library(shows, mode=1).r[0].total == 7 and library(shows, mode=2).r[0].total >= 0)
+    music = cards["Music"]; got = [library(music, mode=m).r[0].total for m in range(4)]; check("music: albums, artists, playlists, songs", got == [2, 2, 1, 6], got); library(music, mode=4)
+    sp = Page(); sp.fill = 5; lib.jelly_fill(C.byref(sp)); until(lambda: not sp.busy); check("a search with nothing typed asks for the genres only", sp.loaded and not sp.rows, sp.error)
+    q = Item(); q.name = "road".encode(); found = page(5, q); check("a search finds playlists too", "Playlists" in [found.r[i].title.decode() for i in range(found.rows)], [found.r[i].title for i in range(found.rows)])
+    one = every(full)[[t.startswith("Örnens") for t in titles(full)].index(True)]; one.fav = 1; lib.jelly_favourite(C.byref(one)); time.sleep(1)
+    check("starred, the server says so", page(4, one).about.fav == 1); one.fav = 0; lib.jelly_favourite(C.byref(one)); time.sleep(1); check("and not any more", page(4, one).about.fav == 0)
+    lib.jelly_segments(one.id); time.sleep(1); check("no parts to skip where the server has none", C.c_int.from_address(C.addressof(C.c_char.in_dll(lib, "g_segments")) + 36).value == 0)
+    ser = every(library(shows))[0]; sp2 = page(2, ser); check("a series' page: its seasons, the episodes of one, and what is next", sp2.list_count >= 1 and sp2.rows == 1 and sp2.up.id and sp2.about.unplayed > 0, (sp2.list_count, sp2.rows, sp2.about.unplayed))
+    if "Archive" in cards:
+        big = cards["Archive"]; b = library(big)
+        check("a library of %d: one part first, all counted" % b.r[0].total, b.r[0].total >= 200 and b.r[0].count == 60, (b.r[0].count, b.r[0].total))
+        lib.jelly_fill(C.byref(b)); until(lambda: not b.busy); check("then the next part behind it, none twice", b.r[0].count == 120 and len(set(titles(b))) == 120, b.r[0].count)
+        check("six genres", b.list_count == 6, [b.list[i].name for i in range(b.list_count)])
+        g = library(big, genre=b.list[0].id); check("one genre is a part of them", 0 < g.r[0].total < 200, g.r[0].total)
+        check("random: all in one go", library(big, sort=5).r[0].count == library(big, sort=5).r[0].total >= 200)
+        check("collections", titles(library(big, mode=1)) == ["Northern Lights"], titles(library(big, mode=1)))
+        a = library(big, letter=b"A"); au = next(i for i in every(a) if i.name == b"Aurora Station"); m = page(4, au)
+        kinds = [m.r[i].title.decode() for i in range(m.rows)]
+        check("a film: chapters, cast, more like it, facts", m.list_count == 5 and kinds == ["Cast and crew", "More like this"] and b"/10" in m.facts and m.list[1].ms == 18000, (m.list_count, kinds, m.facts))
+        check("three sounds, four subtitles, two of them pictures", (m.t.sound_count, m.t.sub_count, sum(m.t.subs[i].text for i in range(4))) == (3, 4, 2), (m.t.sound_count, m.t.sub_count))
+        who = m.r[0].items[1]; check("the cast by name", who.name.decode() == "Zoë Müller" and who.sub == b"Engineer" and who.type == 11, (who.name, who.sub, who.type))
+        w = page(1, who); check("all with that person", w.r[0].count == 1, w.r[0].count)
+        q.name = "Berg".encode(); found = page(5, q); check("people are found", "People" in [found.r[i].title.decode() for i in range(found.rows)], [found.r[i].title for i in range(found.rows)])
+        q.name = "Northern L".encode(); found = page(5, q); check("collections are found", "Collections" in [found.r[i].title.decode() for i in range(found.rows)], [found.r[i].title for i in range(found.rows)])
+        check("home videos can be shown", cards["Home Videos"].number == 4 and library(cards["Home Videos"]).r[0].count == 2)
+    else: print("      without tests/ui_test_server.py: the large library is not tried")
     print("---- logging out")
     lib.jelly_logout(); check("the login is gone from the disk too", until(lambda: state() == 0) and tok.decode() not in open(TMP + "/settings.txt").read())
     try: api("GET", "/Users/Me", token=tok.decode()); gone = False

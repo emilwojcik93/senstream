@@ -21,7 +21,7 @@ struct http {
   enum { LENGTH, CHUNKS, TILL_CLOSED, ENDED } how;
   u32 left;
   int keep, first_chunk;
-  char err[200];
+  char err[200], accept[32];
 };
 
 int server_parse(server *s, const char *t)
@@ -172,6 +172,7 @@ static int connect_to(http *h, const server *s)
   if (!h->t && !(h->t = os_alloc(sizeof *h->t))) { http_close(h); return 0; }
   tls *t = h->t;
   u8 seed[32];
+  if (!os_random(seed, sizeof seed)) { str_copy(h->err, sizeof h->err, "The unit gives no random numbers, so no secure connection can be made. Restart it."); http_close(h); return 0; }
   u32 days, secs;
   br_ssl_client_init_full(&t->cc, &t->full, roots, root_count);
   os_date(&days, &secs);
@@ -181,8 +182,8 @@ static int connect_to(http *h, const server *s)
   br_ssl_engine_set_aes_ctr(&t->cc.eng, &br_aes_big_ctr_vtable);
   br_ssl_engine_set_aes_cbc(&t->cc.eng, &br_aes_big_cbcenc_vtable, &br_aes_big_cbcdec_vtable);
   br_ssl_engine_set_buffer(&t->cc.eng, t->io, sizeof t->io, 1);
-  os_random(seed, sizeof seed);
   br_ssl_engine_inject_entropy(&t->cc.eng, seed, sizeof seed);
+  memset(seed, 0, sizeof seed);
   u32 began = os_ticks();
   if (!br_ssl_client_reset(&t->cc, s->host, 0) || tls_until(h, BR_SSL_SENDAPP, WAIT) != 1) {
     int e = br_ssl_engine_last_error(&t->cc.eng);
@@ -230,15 +231,17 @@ static int try_once(http *h, const char *method, const char *path, const char *h
   os_free(q);
   if (e || line(h, l, sizeof l) < 12 || str_find(l, "HTTP/1.")) return -1;
   status = str_int(l + 9, -1);
-  h->how = TILL_CLOSED; h->left = 0; h->keep = 1; h->first_chunk = 1;
+  h->how = TILL_CLOSED; h->left = 0; h->keep = 1; h->first_chunk = 1; h->accept[0] = 0;
   for (;;) {
     if ((n = line(h, l, sizeof l)) < 0) return -1;
     if (!n) break;
     if (!str_find(l, "content-length:") && h->how != CHUNKS) { h->how = LENGTH; h->left = (u32)str_int(l + 15, 0); }
     else if (!str_find(l, "transfer-encoding:") && str_find(l, "chunked") > 0) { h->how = CHUNKS; h->left = 0; }
     else if (!str_find(l, "connection:") && str_find(l, "close") > 0) h->keep = 0;
+    else if (!str_find(l, "sec-websocket-accept:")) { const char *a = l + 21; while (*a == ' ') a++; str_copy(h->accept, sizeof h->accept, a); }
   }
-  if (status == 204 || status == 304 || (h->how == LENGTH && !h->left)) h->how = ENDED;
+  if (status == 101) { h->how = TILL_CLOSED; h->keep = 0; }
+  else if (status == 204 || status == 304 || (h->how == LENGTH && !h->left)) h->how = ENDED;
   return status;
 }
 
@@ -313,6 +316,8 @@ int http_read(http *h, u8 *p, u32 n, u32 ms)
   if (h->how != TILL_CLOSED && !(h->left -= (u32)r) && h->how == LENGTH) h->how = ENDED;
   return r;
 }
+int http_send(http *h, const u8 *p, u32 n) { return h->open ? raw_write(h, (const char *)p, n) : -1; }
+const char *http_accept(http *h) { return h->accept; }
 void http_done(http *h) { if (h->how != ENDED || !h->keep) http_close(h); }
 const char *http_error(http *h) { return h->err[0] ? h->err : "The connection to the server was lost."; }
 http *http_new(const volatile int *stop) { http *h = os_alloc(sizeof *h); if (h) { h->stop = stop; h->how = ENDED; } return h; }

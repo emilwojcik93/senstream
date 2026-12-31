@@ -1,9 +1,6 @@
 /* update.c - see update.h */
 #include "update.h"
 
-#ifndef UPDATE_LIST
-#define UPDATE_LIST ""                                 /* none: the check is off, as in a fork that has no list of its own */
-#endif
 #ifndef APP_ID
 #define APP_ID ""
 #endif

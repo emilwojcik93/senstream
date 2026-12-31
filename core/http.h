@@ -11,6 +11,9 @@ int http_ask(http *h, const server *s, const char *method, const char *path, con
 int http_read(http *h, u8 *p, u32 n, u32 ms);          /* bytes, 0 at the end, -1 broken off, -2 nothing within that time */
 void http_done(http *h);                               /* the connection stays open if everything has been read */
 void http_close(http *h);
+/* a WebSocket: after http_ask has said 101, http_read reads what comes and this sends */
+int http_send(http *h, const u8 *p, u32 n);            /* all of it: 0, else -1 */
+const char *http_accept(http *h);                      /* the answer's Sec-WebSocket-Accept, "" if it had none */
 const char *http_error(http *h);                       /* for the user */
 /* the same with the whole answer in memory, ended with a 0; os_free it. 0: http_error, or the status is not 200 to 299 */
 u8 *http_all(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body, u32 most, u32 *n, int *status);

@@ -8,10 +8,13 @@ typedef struct { WORD tag, channels; DWORD rate, bytes_per_second; WORD block, b
 typedef struct wave_header { char *data; DWORD length, recorded, user, flags, loops; struct wave_header *next; DWORD reserved; } wave_header;
 #define DONE 1
 #define FRAMES 480
-#define BUFFERS 6                                      /* 60 ms in all */
+#define BUFFERS 10                                     /* 100 ms in all */
+#define FULL 65536                                     /* of the volume, see sound_hush */
+#define SOFT 48                                        /* frames, 1 ms: sound that begins or breaks off at full height is heard as a click */
 static short samples[BUFFERS][FRAMES * 2];
 static wave_header header[BUFFERS];
 volatile int sound_state;
+volatile int sound_hush;
 
 /* ---- what is to be played: pairs of samples, and at which of them which time begins ---- */
 #define RING 131072u                                   /* 2.7 s; a power of two */
@@ -51,7 +54,9 @@ int sound_put(const short *s, int frames, int channels, int hz, u32 ms)
   lock_in(&lk);
   fits = in - out + (u32)frames <= RING - 2 * BUFFERS * FRAMES;      /* what was handed over last stays, see play */
   if (fits) {
-    if (!marks) { rate = (u32)hz; clock_ms = ms; }
+    if (!marks) clock_ms = ms;
+    if (marks && (u32)hz != rate) { mark[marks % MARKS].at = in; mark[marks % MARKS].ms = time_of(in); marks++; }      /* another rate after the silence that player.c laid */
+    rate = (u32)hz;
     int off = marks ? (int)(ms - time_of(in)) : 0;
     if (!marks || off > 20 || off < -20) { mark[marks % MARKS].at = in; mark[marks % MARKS].ms = ms; marks++; }
     for (int i = 0; i < frames; i++, in++) { ring[in % RING][0] = s[i * channels]; ring[in % RING][1] = s[i * channels + channels - 1]; }
@@ -62,6 +67,8 @@ int sound_put(const short *s, int frames, int channels, int hz, u32 ms)
 u32 sound_waiting(void) { lock_in(&lk); u32 r = span(in - out); lock_out(&lk); return r; }
 
 /* fills one buffer; gives the time at its first sample, and in *real how much of it is not silence, in ms */
+static int quiet = 1;                                  /* the buffer before ended in silence */
+static void soften(short *s, int n, int up) { if (n > SOFT) { s += up ? 0 : 2 * (n - SOFT); n = SOFT; } for (int i = 0; i < 2 * n; i++) s[i] = (short)(s[i] * (up ? i / 2 : n - 1 - i / 2) / n); }
 static u32 fill(short *to, u32 hz, u32 *real, u32 *from)
 {
   static u32 part;                                     /* of a sample, in 1/65536 */
@@ -83,6 +90,15 @@ static u32 fill(short *to, u32 hz, u32 *real, u32 *from)
   if (in - out == 1) out = in;                         /* the very last one */
   lock_out(&lk);
   *real = (u32)i * 1000u / hz;
+  static int volume = FULL;                            /* down and up over 100 ms, so that it is not heard as a click */
+  int want = sound_hush ? 0 : FULL, by = (int)(FULL * 10u / hz) + 1;
+  for (int k = 0; k < i; k++) {
+    volume = volume < want ? volume + by < want ? volume + by : want : volume - by > want ? volume - by : want;
+    if (volume < FULL) { to[2 * k] = (short)(to[2 * k] * volume >> 16); to[2 * k + 1] = (short)(to[2 * k + 1] * volume >> 16); }
+  }
+  if (quiet && i) soften(to, i, 1);
+  if (i && i < FRAMES) soften(to, i, 0);
+  quiet = i < FRAMES;
   for (; i < FRAMES; i++) to[2 * i] = to[2 * i + 1] = 0;
   return ms;
 }
@@ -93,6 +109,7 @@ static void *resources, *media;
 static member ask, stopped;
 static unsigned char (*device_id)(void *, int, DWORD *), (*mute)(void *, int);
 
+volatile int sound_other_place;
 /* AbstractQVICIFResourceStatCallBack: a destructor and 13 calls, each with one answer. They may come on any thread; the answer
  * to a question comes on ours, before the question returns. */
 static void call_other(void *self, int a) { (void)self; (void)a; }
@@ -118,6 +135,19 @@ static int find_owner(void)
   int heard = listen(resources, listener) & 0xFF;
   LOG("[sound] audio priority %d (0 is media), the car's answers are heard: %d", priority ? priority(resources) : -1, heard);
   return heard;
+}
+
+/* An app that is not in the place for media (Category 3, see app.conf) got the sound once in a car with an IHU 3.0 and was refused it after another source had had it.
+ * What a CarPlay app tries then (klusekP's src/voice.h); which of these helps is not known, so the log says each. how: 1 to 3 */
+static void ask_otherwise(int how)
+{
+  if (how == 1) LOG("[sound] way 1, we say that we have stopped: %d", stopped(resources) & 0xFF);
+  if (how == 2) { member give_back = qvi("?ReleaseAudioOutputEntertainment@QVICIFResourceStat@@QBA_NXZ"); if (give_back) LOG("[sound] way 2, given back: %d", give_back(resources) & 0xFF); }
+  if (how == 3) {
+    unsigned char (*listen)(void *, const void *) = qvi("?SetOnEventCallback@QVICIFResourceStat@@QAA_NPAVAbstractQVICIFResourceStatCallBack@@@Z");
+    if (listen) LOG("[sound] way 3, listening anew: %d", listen(resources, listener) & 0xFF);
+  }
+  Sleep(200);
 }
 
 /* ---- playing ---- */
@@ -150,6 +180,7 @@ static int play(void)
     header[i].flags |= DONE;
   }
   LOG("[sound] mute off: %d", mute(media, 0) & 0xFF);
+  quiet = 1;
   for (int i = 0; ; i = (i + 1) % BUFFERS) {
     volatile DWORD *flags = &header[i].flags;
     for (u32 t = GetTickCount(); !(*flags & DONE) && wanted && ours; Sleep(3))
@@ -160,7 +191,9 @@ static int play(void)
     /* this buffer has just been played to its end, so the next one begins to be heard now */
     if (written >= BUFFERS) {
       int next = (i + 1) % BUFFERS;
-      if (header[next].flags & DONE) dry++;
+      int left = 0;                                    /* the unit gives two back at a time, so only when none is left was there silence */
+      for (int k_ = 0; k_ < BUFFERS; k_++) left += !(header[k_].flags & DONE);
+      if (!left) dry++;
       set_clock(starts[next], real[next]);
       heard = next;
     }
@@ -169,6 +202,12 @@ static int play(void)
     header[i].flags &= ~(DWORD)DONE;
     if ((e = w_write(to, &header[i], sizeof header[i]))) { LOGE("[sound] waveOutWrite: %d", e); result = 0; break; }
     if (++written % 3000 == 0) LOGD("[sound] 30 s played; the output ran dry %u times; %u ms waiting", dry, sound_waiting());
+  }
+  if (!wanted && ours && written >= BUFFERS) {         /* a pause: the buffer that comes next dies away, and those after it are silent. Then it can be cut off without a click */
+    int next = (heard + 1) % BUFFERS;
+    for (int i = 0; i < 2 * FRAMES; i++) samples[next][i] = (short)(samples[next][i] * (FRAMES - 1 - i / 2) / FRAMES);
+    for (int i = 2; i < BUFFERS; i++) memset(samples[(heard + i) % BUFFERS], 0, sizeof samples[0]);
+    Sleep(20);
   }
 done:
   set_clock(sound_ms(), 0);                            /* it stands */
@@ -196,11 +235,12 @@ static DWORD sound_thread(void *unused)
     if (!wanted) { sound_state = SOUND_IDLE; refused = 0; continue; }
     if (sound_state == SOUND_REFUSED || sound_state == SOUND_TAKEN) continue;       /* until the player has noticed */
     if (ready && !ours) {
+      if (sound_other_place && refused) ask_otherwise(refused);
       int r = ask(resources) & 0xFF;
       for (int i = 0; i < 20 && !ours; i++) Sleep(25);
       LOG("[sound] asked the car for its sound: %d, it is %s", r, ours ? "ours" : "another's");
     }
-    if (ready && !ours && ++refused < 3) { SetEvent(wake); continue; }      /* the source before may not have let go of it yet */
+    if (ready && !ours && ++refused < (sound_other_place ? 4 : 3)) { SetEvent(wake); continue; }      /* the source before may not have let go of it yet */
     refused = 0;
     if (!ready || !ours) { sound_state = SOUND_REFUSED; continue; }
     had = 1;

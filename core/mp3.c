@@ -3,6 +3,7 @@
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD
 #define MINIMP3_ONLY_MP3
+#define MINIMP3_FLOAT_OUTPUT                          /* what is above full scale is kept, for the limiter in tone.c */
 #include "../third_party/minimp3/minimp3.h"
 
 #define SURE 2900u                                     /* two frames of the largest kind: it looks at the start of the next one */
@@ -19,7 +20,7 @@ void mp3_start(mp3_got got, void *ctx) { mp3dec_init(&dec); have = since = 0; ma
 
 static void decode(u32 leave)
 {
-  static short pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+  static float pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
   u32 at = 0;
   while (have - at > leave) {
     mp3dec_frame_info_t f;

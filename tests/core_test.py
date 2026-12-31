@@ -18,7 +18,7 @@ subprocess.check_call(["cc", "-O2", "-Wall", "-Wextra", "-fsanitize=undefined", 
                       + [os.path.join(HERE, "core", f) for f in ("ts.c", "mp3.c", "util.c")])
 lib = ctypes.CDLL(LIB)
 GOT = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_uint, ctypes.c_uint)
-PCM = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_short), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
+PCM = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
 fails = 0
 
 
@@ -47,7 +47,7 @@ def one(clip, step):
 
     @PCM
     def got_pcm(_, s, frames, channels, rate, ms):
-        times.append((ms, len(pcm) // 2, rate, channels)); pcm.frombytes(ctypes.string_at(s, frames * channels * 2))
+        times.append((ms, len(pcm) // 2, rate, channels)); pcm.extend(max(-32768, min(32767, round(v * 32768))) for v in s[:frames * channels])
 
     state, video, audio = ctypes.create_string_buffer(1024), ctypes.create_string_buffer(1 << 20), ctypes.create_string_buffer(65536)
     lib.ts_start(state, video, audio, got_video, got_audio, None)

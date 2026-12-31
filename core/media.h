@@ -26,9 +26,11 @@ void ts_end(ts *t);                                    /* hands out what is left
 
 /* the size in the first sequence parameter set (SPS) of a picture; 0: there is none. A picture with one can be started at */
 int h264_size(const u8 *p, u32 n, int *w, int *h);
+/* by the same SPS: how many pictures a decoder may hold back to put them in the order they are shown */
+int h264_reorder(const u8 *p, u32 n);
 
 /* ---- mp3.c ---- */
-typedef void (*mp3_got)(void *ctx, const short *s, int frames, int channels, int rate, u32 ms);
+typedef void (*mp3_got)(void *ctx, const float *s, int frames, int channels, int rate, u32 ms);      /* 1.0 is full scale, and it can be more */
 void mp3_start(mp3_got got, void *ctx);                /* one stream at a time */
 void mp3_push(const u8 *p, u32 n, u32 ms);             /* needs 32 kB of stack */
 void mp3_more(const u8 *p, u32 n);                    /* the same, for bytes whose time is not told: it goes on from those before */

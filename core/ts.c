@@ -87,7 +87,34 @@ static u32 bits(reader *r, int n) { u32 v = 0; while (n--) v = v << 1 | bit(r); 
 static u32 ue(reader *r) { int z = 0; while (z < 31 && r->at < r->bits && !bit(r)) z++; return (1u << z) - 1 + bits(r, z); }
 static int se(reader *r) { u32 v = ue(r); return v & 1 ? (int)(v + 1) / 2 : -(int)(v / 2); }
 
-int h264_size(const u8 *p, u32 n, int *w, int *h)
+static void hrd(reader *r)
+{
+  u32 c = ue(r) + 1;
+  bits(r, 8);
+  for (u32 i = 0; i < c && i < 32; i++) { ue(r); ue(r); bit(r); }
+  bits(r, 20);
+}
+static int reordered(reader *r, u32 profile)           /* from the VUI, which follows the crop */
+{
+  int most = profile == 66 ? 0 : 2;                    /* baseline has no B-pictures; else what x264 does by itself */
+  if (!bit(r)) return most;
+  if (bit(r) && bits(r, 8) == 255) bits(r, 32);
+  if (bit(r)) bit(r);
+  if (bit(r)) { bits(r, 4); if (bit(r)) bits(r, 24); }
+  if (bit(r)) { ue(r); ue(r); }
+  if (bit(r)) { bits(r, 32); bits(r, 32); bit(r); }
+  u32 nal = bit(r);
+  if (nal) hrd(r);
+  u32 vcl = bit(r);
+  if (vcl) hrd(r);
+  if (nal || vcl) bit(r);
+  bit(r);
+  if (!bit(r)) return most;
+  bit(r); ue(r); ue(r); ue(r); ue(r);
+  u32 n = ue(r);
+  return r->at <= r->bits && n <= 16 ? (int)n : most;
+}
+static int sps(const u8 *p, u32 n, int *w, int *h, int *hold)
 {
   u8 s[256];
   u32 i = 0, k = 0;
@@ -127,5 +154,8 @@ int h264_size(const u8 *p, u32 n, int *w, int *h)
   if (r.at > r.bits || wide > 256 || high > 256 || chroma != 1 || separate) return 0;       /* only 4:2:0, up to 4096 points */
   *w = (int)(wide * 16 - 2 * (l + rr));
   *h = (int)((2 - whole) * high * 16 - 2 * (2 - whole) * (t + b));
+  if (hold) *hold = reordered(&r, profile);
   return *w > 0 && *h > 0;
 }
+int h264_size(const u8 *p, u32 n, int *w, int *h) { return sps(p, n, w, h, 0); }
+int h264_reorder(const u8 *p, u32 n) { int w, h, hold = 0; return sps(p, n, &w, &h, &hold) ? hold : 0; }

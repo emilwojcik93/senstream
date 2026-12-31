@@ -145,6 +145,16 @@ static void run(int art)
 }
 
 void d_box(float x, float y, float w, float h, float round, u32 rgb, float alpha) { quad(x, y, w, h, round, 0, 0, rgb, alpha); }
+void d_shade(float x, float y, float w, float h, const u32 rgb[4])
+{
+  static const u8 TURN[6] = { 0, 1, 2, 2, 1, 3 };
+  if (count + 6 > CORNERS) return;
+  for (int i = 0; i < 6; i++) {
+    int n = TURN[i];
+    corner k = { n & 1 ? x + w : x, n & 2 ? y + h : y, 0, 0, { (u8)(rgb[n] >> 16), (u8)(rgb[n] >> 8), (u8)rgb[n], 255 }, { 99, 99, 0, 0 }, 0, 0 };
+    points[count++] = k;
+  }
+}
 void d_triangle(float x, float y, float s, u32 rgb, float alpha)
 {
   float a = s < 0 ? -s : s;
@@ -240,6 +250,21 @@ static float letters_of(int size, float x, float y, const char *s, const char *e
   }
   return at - x;
 }
+float d_text_scaled(float px, float x, float y, const char *s, u32 rgb, float alpha)
+{
+  int size = px > 26 ? BIG : NORMAL;
+  float k = px / HIGH[size], at = x;
+  while (glyphs && *s) {
+    const glyph *g = next_glyph(size, &s);
+    if (!g) continue;
+    if (g->w && g->h) {
+      float uv[4] = { (float)g->x / (float)sheet_w, (float)g->y / (float)sheet_h, (float)(g->x + g->w) / (float)sheet_w, (float)(g->y + g->h) / (float)sheet_h };
+      quad(at + (float)g->left * k, y + ((float)g->top - HIGH[size]) * k, (float)g->w * k, (float)g->h * k, 0, 1, uv, rgb, alpha);
+    }
+    at += (float)g->advance / 16 * k;
+  }
+  return at - x;
+}
 float d_text(int size, float x, float y, const char *s, float most, u32 rgb, float alpha)
 {
   float w = d_width(size, s), dots = 0;
@@ -276,6 +301,15 @@ int d_lines(int size, float x, float y, const char *s, float most, float step, i
 }
 
 /* ---- all of it ---- */
+rect d_fit(rect r, int w, int h)
+{
+  float fw = r.w, fh = fw * (float)h / (float)w;
+  if (fh > r.h) { fh = r.h; fw = fh * (float)w / (float)h; }
+  rect f = { r.x + (r.w - fw) / 2, r.y + (r.h - fh) / 2, fw, fh };
+  return f;
+}
+static int film_w, film_h;
+void draw_film(int *w, int *h) { *w = film_w; *h = film_h; }
 void draw_all(const u8 *luma, const u8 *uv, int w, int h, int fresh, u32 ticks)
 {
   static const unsigned unwanted[] = { SCISSOR, STENCIL, DEPTH, CULL };
@@ -285,6 +319,7 @@ void draw_all(const u8 *luma, const u8 *uv, int w, int h, int fresh, u32 ticks)
   int were_on = 0;                                     /* a bit for each of unwanted */
   if (draw_broken) return;
   count = 0; run_count = 1; runs[0].art = -1; runs[0].from = 0;
+  film_w = luma ? w : 0; film_h = luma ? h : 0;
   if (!ui_frame(ticks, &film)) return;                 /* puts everything down that is to be seen */
 
   /* what Qt had set is noted here and set again at the end */
@@ -308,9 +343,8 @@ void draw_all(const u8 *luma, const u8 *uv, int w, int h, int fresh, u32 ticks)
     glBindBuffer(ARRAY_BUFFER, 0);
     glEnableVertexAttribArray(0);
     if (luma && film.w > 0) {                                       /* as large as it fits, in the middle */
-      float fw = film.w, fh = fw * (float)h / (float)w;
-      if (fh > film.h) { fh = film.h; fw = fh * (float)w / (float)h; }
-      float l = film.x + (film.w - fw) / 2, t = film.y + (film.h - fh) / 2;
+      rect place = d_fit(film, w, h);
+      float l = place.x, t = place.y, fw = place.w, fh = place.h;
       float at[16] = { l, t, 0, 0, l + fw, t, 1, 0, l, t + fh, 0, 1, l + fw, t + fh, 1, 1 };
       int news = w != tex_w || h != tex_h;
       glUseProgram(program[0]);

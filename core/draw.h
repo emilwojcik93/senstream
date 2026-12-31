@@ -11,11 +11,14 @@ int draw_font(const u8 *file, u32 n);                  /* content/font.bin, whic
 /* the drawing thread, with OpenGL's context current. y: 0 for no picture, else a plane of w x h and pairs of w/2 x h/2 */
 void draw_all(const u8 *y, const u8 *uv, int w, int h, int fresh, u32 ticks);
 extern volatile int draw_broken;
+void draw_film(int *w, int *h);                        /* the size of the picture that draw_all has now; 0 x 0: none */
 
 /* ---- for browse.c, while a frame is put together ---- */
 typedef struct { float x, y, w, h; } rect;
 rect d_clip(rect r);                                   /* nothing is drawn outside; gives the one before */
 void d_box(float x, float y, float w, float h, float round, u32 rgb, float alpha);
+/* a box without soft edges, its corners in colours of their own: top left, top right, below left, below right. Solid; it is not cut off by d_clip */
+void d_shade(float x, float y, float w, float h, const u32 rgb[4]);
 void d_triangle(float x, float y, float s, u32 rgb, float alpha);      /* pointing right (s below 0: left), around x, y */
 void d_back(float x, float y, float s, float thick, u32 rgb, float alpha);      /* the arrow to go back, "<": its tip at x, y, and s wide and up and down from there */
 void d_art(int slot, float aspect, float x, float y, float w, float h, float round, float alpha);      /* fills the place; what is too much of it is cut off */
@@ -23,8 +26,14 @@ enum { SMALL, NORMAL, BIG };                           /* letters of 20, 26 and 
 float d_width(int size, const char *s);
 /* y: the line that the letters stand on. Cut with "..." at `most` wide. Gives its width */
 float d_text(int size, float x, float y, const char *s, float most, u32 rgb, float alpha);
+/* letters of any height, stretched from the nearest of the three. px: as 20, 26 and 40 are those of SMALL, NORMAL and BIG */
+#ifndef NO_TEXT_SCALED
+#define D_TEXT_SCALED
+float d_text_scaled(float px, float x, float y, const char *s, u32 rgb, float alpha);
+#endif
 /* over several lines, `step` apart; gives how many there are. lines: at most that many; draw 0: only counts */
 int d_lines(int size, float x, float y, const char *s, float most, float step, int lines, u32 rgb, float alpha, int draw);
+rect d_fit(rect room, int w, int h);                   /* a picture of this shape, as large as it fits, in the middle */
 #ifdef __cplusplus
 }
 #endif

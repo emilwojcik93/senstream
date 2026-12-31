@@ -25,7 +25,7 @@ static void *again(void *p, size_t old, size_t n)
 
 enum { EMPTY, WANTED, COMING, COME, THERE, NOTHING };  /* COME: decoded, not with OpenGL yet. NOTHING: it cannot be had */
 static struct { char id[36], tag[36]; int shape, back, state, w, h; u32 used, since; u8 *rgb; } slots[ART_SLOTS];
-static const short SIZE[3][2] = { { 160, 240 }, { 160, 160 }, { 288, 162 } };
+static const short SIZE[ART_BLUR + 1][2] = { { 160, 240 }, { 160, 160 }, { 288, 162 }, { 160, 160 }, { 24, 28 } };
 volatile int art_news;
 
 int art_get(const item *it, int shape, u32 ticks, u32 *since, float *aspect)

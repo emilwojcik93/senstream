@@ -1,6 +1,0 @@
-schema: spec-driven
-
-context: |
-  Write all artifacts in English with the structural rules of ASD-STE100.
-  Use only example hosts and addresses: example.com, 192.0.2.0/24, 198.51.100.0/24.
-  Film and games are for a parked car. The reversing camera always has priority.

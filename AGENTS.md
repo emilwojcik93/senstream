@@ -13,7 +13,7 @@ paths of the code stay, but they are not tried here.
 - `ihu/`, `h264/`: toolchain, startup code and the port of the FFmpeg decoder.
 - `third_party/`: unmodified foreign code. Do not change it.
 - `tests/`: `run.py` runs all. `emulate.py` runs the ARM program. `certs.py` makes test certificates. `server.py` is a test Jellyfin. `graph30/` is the video plane bench.
-- `ci/index.py`: writes the Homebrew list. `tools/`: VBF packer, clips, font, preview. `openspec/specs/`: behaviour.
+- `ci/index.py`: writes the Homebrew list. `tools/`: VBF packer, clips, font, preview.
 
 ## Build and test
 
@@ -54,5 +54,4 @@ paths of the code stay, but they are not tried here.
 ## Method
 
 - Make small changes. Add a test that fails without the change, and see it fail and pass.
-- Keep `openspec/specs/` true to the code. For new behaviour, write the requirement first.
 - Write documents in English with short sentences in active voice.

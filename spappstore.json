@@ -6,18 +6,30 @@
     {
       "id": "0x000000E8",
       "name": "Senstream",
-      "version": "0.4.0-ihu30.1",
-      "versionCode": 122,
+      "version": "0.4.0-ihu30.2",
+      "versionCode": 123,
       "summary": "Modified Senstream for the IHU 3.0, not by its authors. Experiment. Films and music from your own Jellyfin server. GPL-3.0.",
       "author": "emilwojcik93",
-      "url": "https://github.com/emilwojcik93/senstream/releases/download/v0.4.0-ihu30.1/Senstream_v0.4.0-ihu30.1.vbf",
-      "size": 1494813,
-      "sha256": "d221e27ad68b399ee871df8cb6a74d0b7f12e5cbd64bb824f98c8e1db1ead70d",
+      "url": "https://github.com/emilwojcik93/senstream/releases/download/v0.4.0-ihu30.2/Senstream_v0.4.0-ihu30.2.vbf",
+      "size": 1494516,
+      "sha256": "d1ae59f412b60f9a9efa03d829eb7d88478c5b93666209bb5fa28ecff9d8a5df",
       "ihu": [
         "3.0"
       ],
       "page": "README.md",
-      "changes": "CHANGELOG.md"
+      "changes": "CHANGELOG.md",
+      "versions": [
+        {
+          "version": "0.4.0-ihu30.1",
+          "versionCode": 122,
+          "url": "https://github.com/emilwojcik93/senstream/releases/download/v0.4.0-ihu30.1/Senstream_v0.4.0-ihu30.1.vbf",
+          "size": 1494813,
+          "sha256": "d221e27ad68b399ee871df8cb6a74d0b7f12e5cbd64bb824f98c8e1db1ead70d",
+          "ihu": [
+            "3.0"
+          ]
+        }
+      ]
     }
   ]
 }

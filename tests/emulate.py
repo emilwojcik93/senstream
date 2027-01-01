@@ -954,7 +954,7 @@ def story_silent():
     """the car does not give its sound"""
     times, _, _ = clip("a.ts", make_clip.FILM); Car.sound_free = False
     start(4); tap_on(CLIP)
-    check("the message says how the sound comes back", until(lambda: sees("No sound. Open another app, then open Senstream again. Homebrew and Android Auto+ do not count."), 9000), screen())
+    check("the message says how the sound comes back", until(lambda: sees("No sound. Open another app, then Senstream again. Homebrew and Android Auto+ do not count."), 9000), screen())
     until(lambda: Decoder.log and Decoder.log[-1][0] == "freed", 25000)
     got = Gl.shown
     check("the pictures come all the same: %d of %d" % (len(got), len(times)), [ms for _, ms in got] == times[:len(got)] and len(got) >= len(times) - 3, len(got))

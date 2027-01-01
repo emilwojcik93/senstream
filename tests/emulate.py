@@ -1810,7 +1810,7 @@ def story_server():
     check("and the server registered with the unit's network framework before the first connection", [c[0] for c in Net.calls][:4] == ["register", "control", "socket", "connect"] and Net.calls[0][1] == "http://127.0.0.1:%d/" % port, Net.calls[:4])
     advance(3000); check("posters have come: %d" % (len(Gl.tex) - 1), len(Gl.tex) > 6)
     items = api("GET", "/Items?recursive=true&includeItemTypes=Movie&sortBy=SortName", token=token)["Items"]; film = items[CPU == "A9"]        # each its own: they run at the same time
-    tap_on("Seeall"); check("all films", until(lambda: sees("Midnight") and sees("Nordljus"), 9000), screen()); advance(400)
+    scroll_to("See all"); tap_on("Seeall"); check("all films", until(lambda: sees("Midnight") and sees("Nordljus"), 9000), screen()); advance(400)
     scroll_to(film["Name"][:5]); tap_on(film["Name"][:5]); check("a film's page", until(lambda: sees("Play") or sees("Resume"), 9000), screen()); advance(400)
     tap_on("Playfrombeginning") if sees("Playfrombeginning") else tap_on("Play")
     check("it plays", until(lambda: len(Gl.shown) > 50, 30000), the_log()[-1500:]); a = Gl.shown[0][1]
@@ -1852,7 +1852,7 @@ def story_own_server():
     """a real Jellyfin, on a unit without a decoder"""
     start(4); type_address("http://127.0.0.1:" + os.environ["JELLY"].rpartition(":")[2]); token = log_in(); advance(3000)
     film = next(i for i in api("GET", "/Items?recursive=true&includeItemTypes=Movie", token=token)["Items"] if i["Name"].startswith("Nordljus"))      # not one of those that story_server plays
-    tap_on("Seeall"); check("all films", until(lambda: sees("Nordljus"), 9000), screen()); advance(400)
+    scroll_to("See all"); tap_on("Seeall"); check("all films", until(lambda: sees("Nordljus"), 9000), screen()); advance(400)
     tap_on(film["Name"][:8]); check("its page", until(lambda: sees("Play"), 9000), screen()); advance(400); tap_on("Play")
     check("it plays", until(lambda: len(Gl.shown) > 50, 30000), the_log()[-1500:])
     n = len(Gl.shown); advance(4000); check("24 pictures a second: %d in 4 s" % (len(Gl.shown) - n), 92 <= len(Gl.shown) - n <= 100)
@@ -1864,7 +1864,7 @@ def story_hw_server():
     """a real Jellyfin and the unit's filters: the highest level, +30 s, back"""
     filter_file(); open(os.path.join(DATA, "settings.txt"), "w").write("quality=3\r\nsound_rate=2\r\n")
     start(4); type_address("http://127.0.0.1:" + os.environ["JELLY"].rpartition(":")[2]); log_in(); advance(3000)
-    tap_on("Seeall"); until(lambda: sees("Nordljus"), 9000); check("all films", scroll_to("Sista"), screen())
+    scroll_to("See all"); tap_on("Seeall"); until(lambda: sees("Nordljus"), 9000); check("all films", scroll_to("Sista"), screen())
     tap_on("Sista"); check("its page", until(lambda: sees("Play"), 9000), screen()); advance(400); tap_on("Play")
     check("a stream of 1280x720 to the plane", until(lambda: len(plane_shows()) > 50, 30000) and "[fake] open 1280x720 0 1280" in the_log(), the_log()[-1500:])
     n = len(plane_shows()); advance(4000); check("24 pictures a second: %d in 4 s" % (len(plane_shows()) - n), 92 <= len(plane_shows()) - n <= 100)
@@ -1879,7 +1879,7 @@ def story_hw_busy():
     """the car has the video plane and a high quality is set: the server is asked anew for what the processor can do; the next time for the plane again"""
     filter_file(); os.makedirs(os.path.join(UNIT, "UH1"), exist_ok=True); settings("quality=3\r\nsound_rate=2\r\n"); stick("car")
     start(4); type_address("http://127.0.0.1:" + os.environ["JELLY"].rpartition(":")[2]); log_in(); advance(3000)
-    tap_on("Seeall"); until(lambda: sees("Nordljus"), 9000); check("all films", scroll_to("Sista"), screen())
+    scroll_to("See all"); tap_on("Seeall"); until(lambda: sees("Nordljus"), 9000); check("all films", scroll_to("Sista"), screen())
     tap_on("Sista"); check("its page", until(lambda: sees("Play"), 9000), screen()); advance(400); tap_on("Play")
     asked = lambda: re.findall(r"\[jelly\] streams: .*; (\d+) kbit/s, at most (\d+) wide", the_log())
     check("first the stream for the unit's decoder", until(lambda: asked(), 30000) and asked()[0] == ("4000", "1280"), asked())
@@ -1934,7 +1934,7 @@ def story_server_short():
     start(4); type_address("http://127.0.0.1:%d" % srv.server_address[1]); log_in(who); advance(3000)
     token = api("POST", "/Users/AuthenticateByName", who)["AccessToken"]
     film = next(i for i in api("GET", "/Items?recursive=true&includeItemTypes=Movie", token=token)["Items"] if i["Name"].startswith("Nordljus"))      # 150 s
-    tap_on("Seeall"); check("all films", until(lambda: sees("Nordljus"), 9000), screen()); advance(400)
+    scroll_to("See all"); tap_on("Seeall"); check("all films", until(lambda: sees("Nordljus"), 9000), screen()); advance(400)
     tap_on("Nordljus"); check("its page", until(lambda: sees("Play"), 9000), screen()); advance(400); tap_on("Play")
     check("it plays", until(lambda: len(Gl.shown) > 20, 30000), the_log()[-1500:])
     check("the stream ends: it is known to be early", until(lambda: "ended the stream early" in the_log(), 60000), the_log()[-1500:])
@@ -1978,7 +1978,7 @@ def story_options():
 def story_subs_server():
     """a real Jellyfin: subtitles as text, drawn by the app; other tracks and another bit rate while it plays"""
     start(4); type_address("http://127.0.0.1:" + os.environ["JELLY"].rpartition(":")[2]); token = log_in(); advance(3000)
-    tap_on("Seeall"); check("all films", until(lambda: sees("Örnen"), 9000), screen()); advance(400)
+    scroll_to("See all"); tap_on("Seeall"); check("all films", until(lambda: sees("Örnen"), 9000), screen()); advance(400)
     tap_on("Örnen"); check("its page", until(lambda: sees("Play") and sees("Subtitles"), 9000), screen()); advance(400)
     tap_on("Subtitles"); advance(300); check("a list of its subtitles", sees("Off") and sees("SUBRIP"), screen())
     tap_on("SUBRIP"); advance(300); tap_on("Play"); check("it plays", until(lambda: len(Gl.shown) > 50, 30000), the_log()[-1500:])
@@ -2148,7 +2148,7 @@ def story_display():
     if not until(lambda: since(k, song("Ö", 2)), 3000): car_button(PREV)
     check("the next song of the album gets it", until(lambda: since(k, song("Ö", 2), True), 9000), brief(k))
     tap(40, 100); advance(800); tap(40, 100); advance(1200); to_top()
-    tap_on("Seeall"); until(lambda: sees("Sista"), 9000); advance(400); tap_on("Sista"); until(lambda: sees("Play"), 9000); advance(400); k = len(told); tap_on("Play")
+    scroll_to("See all"); tap_on("Seeall"); until(lambda: sees("Sista"), 9000); advance(400); tap_on("Sista"); until(lambda: sees("Play"), 9000); advance(400); k = len(told); tap_on("Play")
     film = ["Senstream", "", "", "Sista Färjan (2019)"]; check("a film: its title and poster", until(lambda: since(k, film, True), 30000) and told[-1].size == (133, 200) and ids[film[3]] in Front.asked[-1], brief(k))
     controls(); k = len(told); tap(40, 100); advance(6000); check("closed: cleared, twice", [(y.lines, y.picture) for y in told[k:]][-2:] == [(NOTHING, None)] * 2 and len(since(k, NOTHING)) == 2, brief(k))
     tap(40, 100); advance(800); tap(40, 100); advance(1200); scroll_to("Paper"); tap_on("Paper"); advance(3000)

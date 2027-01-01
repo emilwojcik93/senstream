@@ -323,6 +323,7 @@ def stand_in(tls, base):
     check("lost: again after 2 s", 1.5 < time.time() - t < 4, True)
     w2.c.shutdown(socket.SHUT_RDWR)
     t = time.time()
+    while h.wait("state ", 1): pass                      # the program can have seen state 2 for a moment: not the one below
     w3 = s.ws.get(timeout=15)
     check("and then after 5 s", 4.5 < time.time() - t < 7, True)
     check("state 2 once more", h.wait("state 2") is not None)

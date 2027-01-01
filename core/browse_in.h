@@ -45,7 +45,7 @@ extern int field, shift, signs;
 extern int on_page;                                    /* 1: what is drawn now lies on a page that scrolls, so its press waits for the lift */
 
 enum { H_NONE, H_FULL, H_BACK, H_SETTINGS, H_CARD, H_ALL, H_AGAIN, H_PLAY, H_PLAY_START, H_KEY, H_FIELD, H_CHECK, H_CONNECT, H_LOGIN, H_USE_PASSWORD, H_USE_CODE, H_OTHER,
-  H_SET, H_LESS, H_MORE, H_LOGOUT, H_CLIP, H_QUIT, H_TOGGLE, H_LATER, H_EARLIER, H_BAR, H_NEXT, H_OPEN_PLAYER, H_STOP, H_SEARCH, H_FIND,
+  H_SET, H_LESS, H_MORE, H_LOGOUT, H_CLIP, H_TOGGLE, H_LATER, H_EARLIER, H_BAR, H_NEXT, H_OPEN_PLAYER, H_STOP, H_SEARCH, H_FIND,
   H_USERS, H_USER, H_ADD_USER, H_CANCEL_ADD, H_TRACK, H_PLAYED, H_SHUFFLE, H_UPDATE_OK, H_UPDATE_SKIP, H_MENU, H_PICK, H_PICK_CLOSE, H_DIGIT,
   H_CHIP, H_LETTER, H_FAV, H_CHAPTER, H_SEASON, H_UPNEXT, H_SKIP, H_RECENT, H_FORGET, H_GENRE, H_NOTHING };
 typedef struct { short id; int a, b; float x, y, w, h; int scrolls; } spot;      /* scrolls: it lies on a page that scrolls */

@@ -12,7 +12,7 @@ void ui_start(void);                                   /* after settings_load */
 extern int (*ui_clock)(void);
 void ui_place(int x, int y, int w, int h, int tile);   /* where the app may draw; tile: the small place, with a button for the full screen */
 /* kind 0: down, 1: up, 2: moved. Gives what the rest of the app has to do */
-enum { UI_NOTHING, UI_TOGGLE, UI_FULL, UI_START, UI_STOP, UI_SEEK, UI_NEXT, UI_CLIP, UI_PICK, UI_QUIT };
+enum { UI_NOTHING, UI_TOGGLE, UI_FULL, UI_START, UI_STOP, UI_SEEK, UI_NEXT, UI_CLIP, UI_PICK };
 int ui_touch(int kind, int x, int y, u32 ticks);
 /* the car's buttons, for the film on the page. Both give 0 when there is none; what they lead to comes from ui_later */
 int ui_jump(int by, u32 ticks);                        /* ms to go on or back; several add up */

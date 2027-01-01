@@ -165,13 +165,6 @@ public:
     if (what == UI_NEXT) player_next();
     if (what == UI_PICK) player_pick(ui_pick_sound, ui_pick_subs, ui_from, ui_pick_light);
     if (what == UI_STOP) player_stop();
-    if (what == UI_QUIT) {
-      LOG("[view] the app is closed from its settings");
-      player_stop();
-      void (*quit)();
-      *(void **)&quit = dll_function(dll_load("Qt5Core.dll"), "?quit@QCoreApplication@@SAXXZ");
-      if (quit) quit(); else LOGE("[view] this Qt has no way to be closed");
-    }
     if (what == UI_FULL && sysui) { LOG("[view] full screen asked for"); sysui->requestFullScreenView(); }
   }
 

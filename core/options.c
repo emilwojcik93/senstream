@@ -326,8 +326,7 @@ void options_settings(float top, float bottom)
   y += 24;
   button(H_LOGOUT, 0, px + EDGE, y, 220, 60, "Sign Out", 0); button(H_CLIP, 0, px + EDGE + 240, y, 300, 60, "Test clip from USB", 0);
   y += 90;
-  button(H_QUIT, 0, px + EDGE, y, 300, 60, "Close Senstream", 0); y += 60;
-  y = note(y, "No sound? The car gives it to the app that was opened last, and does not take it back. Close Senstream here, then open it again.", DIM);
+  y = note(y, "No sound? The car gives it to the app that was opened last. Open another app, then open Senstream again. Homebrew and Android Auto+ do not count.", DIM);
   y += 24;
   char about[64];
   fmt(about, sizeof about, "Senstream " APP_VERSION ", build " APP_BUILD ", id %s", ident());

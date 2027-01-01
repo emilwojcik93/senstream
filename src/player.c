@@ -649,7 +649,7 @@ void player_beat(void)
   backing();
   if (player_state != PLAYER_PLAYING) { dry = 0; return; }
   if (sound_state == SOUND_REFUSED && !silent) {
-    if (film()) { to_silence("no sound: the ticks are the clock now"); sound_play(0); text = "No sound: the car has given it to another app. The app opened last gets it. Settings, Close Senstream, then open it again."; }
+    if (film()) { to_silence("no sound: the ticks are the clock now"); sound_play(0); text = "No sound. Open another app, then open Senstream again. Homebrew and Android Auto+ do not count."; }
     else { player_toggle(); text = "The car is not allowing audio right now."; }
   }
   if (sound_state == SOUND_TAKEN) { player_toggle(); text = "Paused because another source is playing."; }

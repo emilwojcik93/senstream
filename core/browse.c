@@ -316,7 +316,7 @@ static int open_item(const item *i, const row *r, int index)
 static const char *const PRESSED[H_NOTHING + 1] = { [H_FULL] = "full screen", [H_BACK] = "back", [H_SETTINGS] = "settings", [H_CARD] = "a card", [H_ALL] = "see all", [H_AGAIN] = "try again",
   [H_PLAY] = "play", [H_PLAY_START] = "from the start", [H_CHECK] = "validate certificate", [H_CONNECT] = "connect", [H_LOGIN] = "log in",
   [H_USE_PASSWORD] = "use a password", [H_USE_CODE] = "use a code", [H_OTHER] = "other server", [H_SET] = "a setting", [H_LESS] = "a setting, less", [H_MORE] = "a setting, more", [H_LOGOUT] = "log out",
-  [H_CLIP] = "test clip", [H_QUIT] = "close the app", [H_TOGGLE] = "play or pause", [H_LATER] = "+30 s", [H_EARLIER] = "-10 s", [H_NEXT] = "next", [H_OPEN_PLAYER] = "open the player", [H_STOP] = "stop",
+  [H_CLIP] = "test clip", [H_TOGGLE] = "play or pause", [H_LATER] = "+30 s", [H_EARLIER] = "-10 s", [H_NEXT] = "next", [H_OPEN_PLAYER] = "open the player", [H_STOP] = "stop",
   [H_SEARCH] = "search", [H_FIND] = "search for it", [H_USERS] = "users", [H_USER] = "another user", [H_ADD_USER] = "add user", [H_CANCEL_ADD] = "cancel adding", [H_TRACK] = "a track", [H_PLAYED] = "played", [H_SHUFFLE] = "shuffle", [H_MENU] = "the film's options", [H_PICK] = "one in a list", [H_PICK_CLOSE] = "close the list",
   [H_CHIP] = "a library's choice", [H_LETTER] = "a letter", [H_FAV] = "favourite", [H_CHAPTER] = "a chapter", [H_SEASON] = "a season", [H_UPNEXT] = "play the next one", [H_SKIP] = "skip", [H_RECENT] = "an earlier search", [H_FORGET] = "clear the searches", [H_GENRE] = "a genre",
   [H_UPDATE_OK] = "update: later", [H_UPDATE_SKIP] = "update: skip this version" };
@@ -423,7 +423,6 @@ static int act(const spot *s)
   case H_LOGIN: if (user[0]) { jelly_password(user, password); memset(password, 0, sizeof password); } break;
   case H_LOGOUT: options_list_close(); settings_open = 0; player_open = 0; close_pages(); forget_all(); art_forget(); jelly_logout(); return UI_STOP;
   case H_CLIP: player_open = 1; touched = now; return UI_CLIP;
-  case H_QUIT: return UI_QUIT;
   case H_TOGGLE: touched = now; return UI_TOGGLE;
   case H_LATER: case H_EARLIER: {
     int t = (int)pl.at + (s->id == H_LATER ? 30000 : -10000);

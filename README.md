@@ -75,7 +75,8 @@ All settings: [docs/settings.md](docs/settings.md).
 - With the hardware decoder the server is asked for H.264 Baseline, at most 1280x720 at 30 pictures a second. Without it, at most 736 wide
   and 4 Mbit/s.
 - Live TV and books are left out. There is no update check: this version has no update list.
-- If the car gives the sound to another app, press **Close Senstream** in the settings and open it again.
+- If the car gives the sound to another app, open another app, then open Senstream again.
+  Homebrew and Android Auto+ do not count.
   See [docs/coexistence.md](docs/coexistence.md).
 
 ## Safety

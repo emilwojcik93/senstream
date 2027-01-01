@@ -953,7 +953,9 @@ def story_hw_late():
 def story_silent():
     """the car does not give its sound"""
     times, _, _ = clip("a.ts", make_clip.FILM); Car.sound_free = False
-    start(4); tap_on(CLIP); until(lambda: Decoder.log and Decoder.log[-1][0] == "freed", 25000)
+    start(4); tap_on(CLIP)
+    check("the message says how the sound comes back", until(lambda: sees("No sound. Open another app, then open Senstream again. Homebrew and Android Auto+ do not count."), 9000), screen())
+    until(lambda: Decoder.log and Decoder.log[-1][0] == "freed", 25000)
     got = Gl.shown
     check("the pictures come all the same: %d of %d" % (len(got), len(times)), [ms for _, ms in got] == times[:len(got)] and len(got) >= len(times) - 3, len(got))
     d = [t - ms for t, ms in got[20:]]; check("evenly, by the ticks (within %.0f ms)" % (max(d) - min(d)), max(d) - min(d) < 25)
@@ -1842,7 +1844,8 @@ def story_server():
     check("nor does one that comes while it is being closed", the_log().count("[player] play:") == n and Decoder.log[-1][0] == "freed", the_log()[-600:]); tell_car(Car.hu, 2, 0, 0)
     n = the_log().count("[player] play:"); car_button(PLAY); advance(1500); check("a button does not bring back a film that was closed", the_log().count("[player] play:") == n, the_log()[-600:])
     advance(500)
-    tap(710, 94); check("the settings have a way to close the app", scroll_to("CloseSenstream", 14) and not props.get("quit"), screen()); tap_on("CloseSenstream"); advance(300); check("and Qt is told to end", props.get("quit") == 1)
+    tap(710, 94); check("the settings say how the sound comes back", scroll_to("donotcount.", 14) and sees("No sound? The car gives it to the app that was opened last. Open another app, then open Senstream again. Homebrew and Android Auto+ do not count."), screen())
+    check("and have no button that closes the app", not sees("Close Senstream"), screen()); tap_on("donotcount."); advance(300); check("and Qt is never told to end", not props.get("quit"))
 
 
 def story_own_server():

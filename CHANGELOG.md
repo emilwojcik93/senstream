@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0-ihu30.2
+
+- The button "Close Senstream" is gone from the settings. In a car the display stopped after it. Only the car closes the app now.
+- When another app has the sound, the player says how to get it back: open another app, then open Senstream again. Homebrew and Android Auto+ do not count.
+- Not tried in a car.
+
 ## 0.4.0-ihu30.1
 
 First release of this modified version of [Senstream](https://github.com/mackattack3k/senstream) 0.4.0, for the IHU 3.0.

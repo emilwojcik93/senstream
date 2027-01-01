@@ -463,7 +463,7 @@ static void story(const char *server_, const char *name, const char *pass)
     tap(H_SETTINGS, -1, -1); run_ms(300); reach(H_SET, 13, -1); tap(H_SET, 13, -1); tap(H_BACK, -1, -1); run_ms(300); check("on again, the note is back", g_set.update_check && find_spot(H_UPDATE_OK, -1, -1));
     update_ready = 0; update_version[0] = g_set.skip_update[0] = 0; settings_save(); run_ms(50); }
   for (int i = 0; i < 20 && !find_spot(H_ALL, films, -1); i++) { swipe(400, 700, 400, 550); run_ms(1200); }
-  home = top();                                        /* the server may have changed meanwhile, and the home page been made anew */
+  until(filled, 20000); home = top();                  /* the play above made the home page anew: wait until the new one is there */
   reach(H_CARD, films, 0); float kept = home->y;
   /* moving about */
   float row_y = 0; for (int i = 0; i < band_count; i++) if (bands[i].r == &home->r[films]) row_y = (bands[i].y0 + bands[i].y1) / 2;
